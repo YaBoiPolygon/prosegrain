@@ -1,0 +1,945 @@
+{
+  "generatedAt": "2026-12-25T10:57:46.891Z",
+  "manifestVersion": "1.0.0",
+  "independentWorks": 6,
+  "authors": [
+    "Jane Austen",
+    "Charles Dickens"
+  ],
+  "primarySplit": {
+    "split": {
+      "train": {
+        "Jane Austen": "austen-pride",
+        "Charles Dickens": "dickens-expectations"
+      },
+      "val": {
+        "Jane Austen": "austen-emma",
+        "Charles Dickens": "dickens-oliver"
+      },
+      "test": {
+        "Jane Austen": "austen-sense",
+        "Charles Dickens": "dickens-carol"
+      }
+    },
+    "valPairCount": 96,
+    "testPairCount": 96,
+    "testPositiveCount": 48,
+    "testNegativeCount": 48,
+    "windowWordMean": 545,
+    "windowWordStd": 61.1,
+    "metrics": {
+      "length-only": {
+        "valRocAuc": 0.503,
+        "valF1": 0.6713,
+        "frozenThreshold": -38.5,
+        "testRocAuc": 0.5024,
+        "testF1": 0.6667,
+        "testPrecision": 0.5,
+        "testRecall": 1,
+        "testAccuracy": 0.5,
+        "confusion": {
+          "tp": 48,
+          "fp": 48,
+          "tn": 0,
+          "fn": 0
+        }
+      },
+      "word-overlap-baseline": {
+        "valRocAuc": 0.6862,
+        "valF1": 0.6579,
+        "frozenThreshold": 0.05828,
+        "testRocAuc": 0.7478,
+        "testF1": 0.6329,
+        "testPrecision": 0.8065,
+        "testRecall": 0.5208,
+        "testAccuracy": 0.6979,
+        "confusion": {
+          "tp": 25,
+          "fp": 6,
+          "tn": 42,
+          "fn": 23
+        }
+      },
+      "cadence-only": {
+        "valRocAuc": 0.5258,
+        "valF1": 0.6515,
+        "frozenThreshold": -2.2462,
+        "testRocAuc": 0.5113,
+        "testF1": 0.6471,
+        "testPrecision": 0.5,
+        "testRecall": 0.9167,
+        "testAccuracy": 0.5,
+        "confusion": {
+          "tp": 44,
+          "fp": 44,
+          "tn": 4,
+          "fn": 4
+        }
+      },
+      "burrows-delta-only": {
+        "valRocAuc": 0.747,
+        "valF1": 0.7097,
+        "frozenThreshold": -0.77989,
+        "testRocAuc": 0.6671,
+        "testF1": 0.5843,
+        "testPrecision": 0.6341,
+        "testRecall": 0.5417,
+        "testAccuracy": 0.6146,
+        "confusion": {
+          "tp": 26,
+          "fp": 15,
+          "tn": 33,
+          "fn": 22
+        }
+      },
+      "cosine-delta-only": {
+        "valRocAuc": 0.9301,
+        "valF1": 0.866,
+        "frozenThreshold": -0.97462,
+        "testRocAuc": 0.8615,
+        "testF1": 0.7879,
+        "testPrecision": 0.7647,
+        "testRecall": 0.8125,
+        "testAccuracy": 0.7813,
+        "confusion": {
+          "tp": 39,
+          "fp": 12,
+          "tn": 36,
+          "fn": 9
+        }
+      },
+      "full-model": {
+        "valRocAuc": 0.7131,
+        "valF1": 0.6737,
+        "frozenThreshold": -0.98213,
+        "testRocAuc": 0.7591,
+        "testF1": 0.7,
+        "testPrecision": 0.6731,
+        "testRecall": 0.7292,
+        "testAccuracy": 0.6875,
+        "confusion": {
+          "tp": 35,
+          "fp": 17,
+          "tn": 31,
+          "fn": 13
+        }
+      },
+      "full-minus-cadence": {
+        "valRocAuc": 0.8255,
+        "valF1": 0.7872,
+        "frozenThreshold": -0.88268,
+        "testRocAuc": 0.8537,
+        "testF1": 0.7835,
+        "testPrecision": 0.7755,
+        "testRecall": 0.7917,
+        "testAccuracy": 0.7813,
+        "confusion": {
+          "tp": 38,
+          "fp": 11,
+          "tn": 37,
+          "fn": 10
+        }
+      },
+      "full-minus-function-words": {
+        "valRocAuc": 0.4792,
+        "valF1": 0.6457,
+        "frozenThreshold": -1.18828,
+        "testRocAuc": 0.592,
+        "testF1": 0.6423,
+        "testPrecision": 0.4944,
+        "testRecall": 0.9167,
+        "testAccuracy": 0.4896,
+        "confusion": {
+          "tp": 44,
+          "fp": 45,
+          "tn": 3,
+          "fn": 4
+        }
+      },
+      "full-minus-punctuation": {
+        "valRocAuc": 0.7174,
+        "valF1": 0.6744,
+        "frozenThreshold": -0.98212,
+        "testRocAuc": 0.7487,
+        "testF1": 0.7033,
+        "testPrecision": 0.7442,
+        "testRecall": 0.6667,
+        "testAccuracy": 0.7188,
+        "confusion": {
+          "tp": 32,
+          "fp": 11,
+          "tn": 37,
+          "fn": 16
+        }
+      },
+      "full-minus-connectors": {
+        "valRocAuc": 0.7179,
+        "valF1": 0.6889,
+        "frozenThreshold": -1.0563,
+        "testRocAuc": 0.7483,
+        "testF1": 0.6667,
+        "testPrecision": 0.6667,
+        "testRecall": 0.6667,
+        "testAccuracy": 0.6667,
+        "confusion": {
+          "tp": 32,
+          "fp": 16,
+          "tn": 32,
+          "fn": 16
+        }
+      },
+      "full-minus-lexical": {
+        "valRocAuc": 0.7535,
+        "valF1": 0.7045,
+        "frozenThreshold": -1.0154,
+        "testRocAuc": 0.7266,
+        "testF1": 0.6346,
+        "testPrecision": 0.5893,
+        "testRecall": 0.6875,
+        "testAccuracy": 0.6042,
+        "confusion": {
+          "tp": 33,
+          "fp": 23,
+          "tn": 25,
+          "fn": 15
+        }
+      }
+    }
+  },
+  "rotationFolds": [
+    {
+      "split": {
+        "train": {
+          "Jane Austen": "austen-pride",
+          "Charles Dickens": "dickens-expectations"
+        },
+        "val": {
+          "Jane Austen": "austen-emma",
+          "Charles Dickens": "dickens-oliver"
+        },
+        "test": {
+          "Jane Austen": "austen-sense",
+          "Charles Dickens": "dickens-carol"
+        }
+      },
+      "valPairCount": 96,
+      "testPairCount": 96,
+      "testPositiveCount": 48,
+      "testNegativeCount": 48,
+      "windowWordMean": 545,
+      "windowWordStd": 61.1,
+      "metrics": {
+        "length-only": {
+          "valRocAuc": 0.503,
+          "valF1": 0.6713,
+          "frozenThreshold": -38.5,
+          "testRocAuc": 0.5024,
+          "testF1": 0.6667,
+          "testPrecision": 0.5,
+          "testRecall": 1,
+          "testAccuracy": 0.5,
+          "confusion": {
+            "tp": 48,
+            "fp": 48,
+            "tn": 0,
+            "fn": 0
+          }
+        },
+        "word-overlap-baseline": {
+          "valRocAuc": 0.6862,
+          "valF1": 0.6579,
+          "frozenThreshold": 0.05828,
+          "testRocAuc": 0.7478,
+          "testF1": 0.6329,
+          "testPrecision": 0.8065,
+          "testRecall": 0.5208,
+          "testAccuracy": 0.6979,
+          "confusion": {
+            "tp": 25,
+            "fp": 6,
+            "tn": 42,
+            "fn": 23
+          }
+        },
+        "cadence-only": {
+          "valRocAuc": 0.5258,
+          "valF1": 0.6515,
+          "frozenThreshold": -2.2462,
+          "testRocAuc": 0.5113,
+          "testF1": 0.6471,
+          "testPrecision": 0.5,
+          "testRecall": 0.9167,
+          "testAccuracy": 0.5,
+          "confusion": {
+            "tp": 44,
+            "fp": 44,
+            "tn": 4,
+            "fn": 4
+          }
+        },
+        "burrows-delta-only": {
+          "valRocAuc": 0.747,
+          "valF1": 0.7097,
+          "frozenThreshold": -0.77989,
+          "testRocAuc": 0.6671,
+          "testF1": 0.5843,
+          "testPrecision": 0.6341,
+          "testRecall": 0.5417,
+          "testAccuracy": 0.6146,
+          "confusion": {
+            "tp": 26,
+            "fp": 15,
+            "tn": 33,
+            "fn": 22
+          }
+        },
+        "cosine-delta-only": {
+          "valRocAuc": 0.9301,
+          "valF1": 0.866,
+          "frozenThreshold": -0.97462,
+          "testRocAuc": 0.8615,
+          "testF1": 0.7879,
+          "testPrecision": 0.7647,
+          "testRecall": 0.8125,
+          "testAccuracy": 0.7813,
+          "confusion": {
+            "tp": 39,
+            "fp": 12,
+            "tn": 36,
+            "fn": 9
+          }
+        },
+        "full-model": {
+          "valRocAuc": 0.7131,
+          "valF1": 0.6737,
+          "frozenThreshold": -0.98213,
+          "testRocAuc": 0.7591,
+          "testF1": 0.7,
+          "testPrecision": 0.6731,
+          "testRecall": 0.7292,
+          "testAccuracy": 0.6875,
+          "confusion": {
+            "tp": 35,
+            "fp": 17,
+            "tn": 31,
+            "fn": 13
+          }
+        },
+        "full-minus-cadence": {
+          "valRocAuc": 0.8255,
+          "valF1": 0.7872,
+          "frozenThreshold": -0.88268,
+          "testRocAuc": 0.8537,
+          "testF1": 0.7835,
+          "testPrecision": 0.7755,
+          "testRecall": 0.7917,
+          "testAccuracy": 0.7813,
+          "confusion": {
+            "tp": 38,
+            "fp": 11,
+            "tn": 37,
+            "fn": 10
+          }
+        },
+        "full-minus-function-words": {
+          "valRocAuc": 0.4792,
+          "valF1": 0.6457,
+          "frozenThreshold": -1.18828,
+          "testRocAuc": 0.592,
+          "testF1": 0.6423,
+          "testPrecision": 0.4944,
+          "testRecall": 0.9167,
+          "testAccuracy": 0.4896,
+          "confusion": {
+            "tp": 44,
+            "fp": 45,
+            "tn": 3,
+            "fn": 4
+          }
+        },
+        "full-minus-punctuation": {
+          "valRocAuc": 0.7174,
+          "valF1": 0.6744,
+          "frozenThreshold": -0.98212,
+          "testRocAuc": 0.7487,
+          "testF1": 0.7033,
+          "testPrecision": 0.7442,
+          "testRecall": 0.6667,
+          "testAccuracy": 0.7188,
+          "confusion": {
+            "tp": 32,
+            "fp": 11,
+            "tn": 37,
+            "fn": 16
+          }
+        },
+        "full-minus-connectors": {
+          "valRocAuc": 0.7179,
+          "valF1": 0.6889,
+          "frozenThreshold": -1.0563,
+          "testRocAuc": 0.7483,
+          "testF1": 0.6667,
+          "testPrecision": 0.6667,
+          "testRecall": 0.6667,
+          "testAccuracy": 0.6667,
+          "confusion": {
+            "tp": 32,
+            "fp": 16,
+            "tn": 32,
+            "fn": 16
+          }
+        },
+        "full-minus-lexical": {
+          "valRocAuc": 0.7535,
+          "valF1": 0.7045,
+          "frozenThreshold": -1.0154,
+          "testRocAuc": 0.7266,
+          "testF1": 0.6346,
+          "testPrecision": 0.5893,
+          "testRecall": 0.6875,
+          "testAccuracy": 0.6042,
+          "confusion": {
+            "tp": 33,
+            "fp": 23,
+            "tn": 25,
+            "fn": 15
+          }
+        }
+      }
+    },
+    {
+      "split": {
+        "train": {
+          "Jane Austen": "austen-emma",
+          "Charles Dickens": "dickens-oliver"
+        },
+        "val": {
+          "Jane Austen": "austen-sense",
+          "Charles Dickens": "dickens-carol"
+        },
+        "test": {
+          "Jane Austen": "austen-pride",
+          "Charles Dickens": "dickens-expectations"
+        }
+      },
+      "valPairCount": 96,
+      "testPairCount": 96,
+      "testPositiveCount": 48,
+      "testNegativeCount": 48,
+      "windowWordMean": 549.5,
+      "windowWordStd": 78,
+      "metrics": {
+        "length-only": {
+          "valRocAuc": 0.4909,
+          "valF1": 0.6713,
+          "frozenThreshold": -25,
+          "testRocAuc": 0.5699,
+          "testF1": 0.6667,
+          "testPrecision": 0.5,
+          "testRecall": 1,
+          "testAccuracy": 0.5,
+          "confusion": {
+            "tp": 48,
+            "fp": 48,
+            "tn": 0,
+            "fn": 0
+          }
+        },
+        "word-overlap-baseline": {
+          "valRocAuc": 0.625,
+          "valF1": 0.5833,
+          "frozenThreshold": 0.06616,
+          "testRocAuc": 0.5911,
+          "testF1": 0.6389,
+          "testPrecision": 0.9583,
+          "testRecall": 0.4792,
+          "testAccuracy": 0.7292,
+          "confusion": {
+            "tp": 23,
+            "fp": 1,
+            "tn": 47,
+            "fn": 25
+          }
+        },
+        "cadence-only": {
+          "valRocAuc": 0.4896,
+          "valF1": 0.6619,
+          "frozenThreshold": -2.80965,
+          "testRocAuc": 0.5449,
+          "testF1": 0.6471,
+          "testPrecision": 0.5,
+          "testRecall": 0.9167,
+          "testAccuracy": 0.5,
+          "confusion": {
+            "tp": 44,
+            "fp": 44,
+            "tn": 4,
+            "fn": 4
+          }
+        },
+        "burrows-delta-only": {
+          "valRocAuc": 0.6523,
+          "valF1": 0.6304,
+          "frozenThreshold": -0.78544,
+          "testRocAuc": 0.6923,
+          "testF1": 0.5682,
+          "testPrecision": 0.625,
+          "testRecall": 0.5208,
+          "testAccuracy": 0.6042,
+          "confusion": {
+            "tp": 25,
+            "fp": 15,
+            "tn": 33,
+            "fn": 23
+          }
+        },
+        "cosine-delta-only": {
+          "valRocAuc": 0.826,
+          "valF1": 0.7879,
+          "frozenThreshold": -0.99947,
+          "testRocAuc": 0.9154,
+          "testF1": 0.8889,
+          "testPrecision": 0.8627,
+          "testRecall": 0.9167,
+          "testAccuracy": 0.8854,
+          "confusion": {
+            "tp": 44,
+            "fp": 7,
+            "tn": 41,
+            "fn": 4
+          }
+        },
+        "full-model": {
+          "valRocAuc": 0.6866,
+          "valF1": 0.6857,
+          "frozenThreshold": -0.95309,
+          "testRocAuc": 0.701,
+          "testF1": 0.6939,
+          "testPrecision": 0.68,
+          "testRecall": 0.7083,
+          "testAccuracy": 0.6875,
+          "confusion": {
+            "tp": 34,
+            "fp": 16,
+            "tn": 32,
+            "fn": 14
+          }
+        },
+        "full-minus-cadence": {
+          "valRocAuc": 0.8056,
+          "valF1": 0.7619,
+          "frozenThreshold": -0.85586,
+          "testRocAuc": 0.7956,
+          "testF1": 0.7097,
+          "testPrecision": 0.7333,
+          "testRecall": 0.6875,
+          "testAccuracy": 0.7188,
+          "confusion": {
+            "tp": 33,
+            "fp": 12,
+            "tn": 36,
+            "fn": 15
+          }
+        },
+        "full-minus-function-words": {
+          "valRocAuc": 0.5122,
+          "valF1": 0.6761,
+          "frozenThreshold": -1.35728,
+          "testRocAuc": 0.4844,
+          "testF1": 0.6466,
+          "testPrecision": 0.5059,
+          "testRecall": 0.8958,
+          "testAccuracy": 0.5104,
+          "confusion": {
+            "tp": 43,
+            "fp": 42,
+            "tn": 6,
+            "fn": 5
+          }
+        },
+        "full-minus-punctuation": {
+          "valRocAuc": 0.6528,
+          "valF1": 0.6476,
+          "frozenThreshold": -1.03447,
+          "testRocAuc": 0.7144,
+          "testF1": 0.6667,
+          "testPrecision": 0.6296,
+          "testRecall": 0.7083,
+          "testAccuracy": 0.6458,
+          "confusion": {
+            "tp": 34,
+            "fp": 20,
+            "tn": 28,
+            "fn": 14
+          }
+        },
+        "full-minus-connectors": {
+          "valRocAuc": 0.6862,
+          "valF1": 0.6852,
+          "frozenThreshold": -1.06675,
+          "testRocAuc": 0.7001,
+          "testF1": 0.6606,
+          "testPrecision": 0.5902,
+          "testRecall": 0.75,
+          "testAccuracy": 0.6146,
+          "confusion": {
+            "tp": 36,
+            "fp": 25,
+            "tn": 23,
+            "fn": 12
+          }
+        },
+        "full-minus-lexical": {
+          "valRocAuc": 0.707,
+          "valF1": 0.675,
+          "frozenThreshold": -0.86756,
+          "testRocAuc": 0.74,
+          "testF1": 0.5634,
+          "testPrecision": 0.8696,
+          "testRecall": 0.4167,
+          "testAccuracy": 0.6771,
+          "confusion": {
+            "tp": 20,
+            "fp": 3,
+            "tn": 45,
+            "fn": 28
+          }
+        }
+      }
+    },
+    {
+      "split": {
+        "train": {
+          "Jane Austen": "austen-sense",
+          "Charles Dickens": "dickens-carol"
+        },
+        "val": {
+          "Jane Austen": "austen-pride",
+          "Charles Dickens": "dickens-expectations"
+        },
+        "test": {
+          "Jane Austen": "austen-emma",
+          "Charles Dickens": "dickens-oliver"
+        }
+      },
+      "valPairCount": 96,
+      "testPairCount": 96,
+      "testPositiveCount": 48,
+      "testNegativeCount": 48,
+      "windowWordMean": 547,
+      "windowWordStd": 65.2,
+      "metrics": {
+        "length-only": {
+          "valRocAuc": 0.4065,
+          "valF1": 0.6618,
+          "frozenThreshold": -16,
+          "testRocAuc": 0.4872,
+          "testF1": 0.6569,
+          "testPrecision": 0.5056,
+          "testRecall": 0.9375,
+          "testAccuracy": 0.5104,
+          "confusion": {
+            "tp": 45,
+            "fp": 44,
+            "tn": 4,
+            "fn": 3
+          }
+        },
+        "word-overlap-baseline": {
+          "valRocAuc": 0.6076,
+          "valF1": 0.6479,
+          "frozenThreshold": 0.06443,
+          "testRocAuc": 0.5968,
+          "testF1": 0.5915,
+          "testPrecision": 0.913,
+          "testRecall": 0.4375,
+          "testAccuracy": 0.6979,
+          "confusion": {
+            "tp": 21,
+            "fp": 2,
+            "tn": 46,
+            "fn": 27
+          }
+        },
+        "cadence-only": {
+          "valRocAuc": 0.4583,
+          "valF1": 0.6569,
+          "frozenThreshold": -2.6488,
+          "testRocAuc": 0.4755,
+          "testF1": 0.6423,
+          "testPrecision": 0.4944,
+          "testRecall": 0.9167,
+          "testAccuracy": 0.4896,
+          "confusion": {
+            "tp": 44,
+            "fp": 45,
+            "tn": 3,
+            "fn": 4
+          }
+        },
+        "burrows-delta-only": {
+          "valRocAuc": 0.7153,
+          "valF1": 0.7222,
+          "frozenThreshold": -0.79579,
+          "testRocAuc": 0.7639,
+          "testF1": 0.7478,
+          "testPrecision": 0.6418,
+          "testRecall": 0.8958,
+          "testAccuracy": 0.6979,
+          "confusion": {
+            "tp": 43,
+            "fp": 24,
+            "tn": 24,
+            "fn": 5
+          }
+        },
+        "cosine-delta-only": {
+          "valRocAuc": 0.9674,
+          "valF1": 0.9388,
+          "frozenThreshold": -0.99526,
+          "testRocAuc": 0.9883,
+          "testF1": 0.9348,
+          "testPrecision": 0.9773,
+          "testRecall": 0.8958,
+          "testAccuracy": 0.9375,
+          "confusion": {
+            "tp": 43,
+            "fp": 1,
+            "tn": 47,
+            "fn": 5
+          }
+        },
+        "full-model": {
+          "valRocAuc": 0.76,
+          "valF1": 0.7455,
+          "frozenThreshold": -0.99344,
+          "testRocAuc": 0.747,
+          "testF1": 0.6735,
+          "testPrecision": 0.66,
+          "testRecall": 0.6875,
+          "testAccuracy": 0.6667,
+          "confusion": {
+            "tp": 33,
+            "fp": 17,
+            "tn": 31,
+            "fn": 15
+          }
+        },
+        "full-minus-cadence": {
+          "valRocAuc": 0.9145,
+          "valF1": 0.8298,
+          "frozenThreshold": -0.86166,
+          "testRocAuc": 0.9479,
+          "testF1": 0.8817,
+          "testPrecision": 0.9111,
+          "testRecall": 0.8542,
+          "testAccuracy": 0.8854,
+          "confusion": {
+            "tp": 41,
+            "fp": 4,
+            "tn": 44,
+            "fn": 7
+          }
+        },
+        "full-minus-function-words": {
+          "valRocAuc": 0.5165,
+          "valF1": 0.6333,
+          "frozenThreshold": -0.93514,
+          "testRocAuc": 0.5095,
+          "testF1": 0.5688,
+          "testPrecision": 0.5082,
+          "testRecall": 0.6458,
+          "testAccuracy": 0.5104,
+          "confusion": {
+            "tp": 31,
+            "fp": 30,
+            "tn": 18,
+            "fn": 17
+          }
+        },
+        "full-minus-punctuation": {
+          "valRocAuc": 0.7708,
+          "valF1": 0.75,
+          "frozenThreshold": -1.04921,
+          "testRocAuc": 0.7309,
+          "testF1": 0.6535,
+          "testPrecision": 0.6226,
+          "testRecall": 0.6875,
+          "testAccuracy": 0.6354,
+          "confusion": {
+            "tp": 33,
+            "fp": 20,
+            "tn": 28,
+            "fn": 15
+          }
+        },
+        "full-minus-connectors": {
+          "valRocAuc": 0.7604,
+          "valF1": 0.7216,
+          "frozenThreshold": -1.00943,
+          "testRocAuc": 0.7543,
+          "testF1": 0.7045,
+          "testPrecision": 0.775,
+          "testRecall": 0.6458,
+          "testAccuracy": 0.7292,
+          "confusion": {
+            "tp": 31,
+            "fp": 9,
+            "tn": 39,
+            "fn": 17
+          }
+        },
+        "full-minus-lexical": {
+          "valRocAuc": 0.7591,
+          "valF1": 0.7527,
+          "frozenThreshold": -0.94795,
+          "testRocAuc": 0.7678,
+          "testF1": 0.716,
+          "testPrecision": 0.8788,
+          "testRecall": 0.6042,
+          "testAccuracy": 0.7604,
+          "confusion": {
+            "tp": 29,
+            "fp": 4,
+            "tn": 44,
+            "fn": 19
+          }
+        }
+      }
+    }
+  ],
+  "rotationSummary": {
+    "fullAucMean": 0.7357,
+    "fullAucMin": 0.701,
+    "fullAucMax": 0.7591,
+    "fullF1Mean": 0.6891,
+    "fullF1Min": 0.6735,
+    "fullF1Max": 0.7
+  },
+  "lengthSensitivity": [
+    {
+      "targetWords": 120,
+      "actualMeanWords": 178.4,
+      "pairCount": 64,
+      "rocAuc": 0.585,
+      "mtldAustenMean": 90.99,
+      "mtldAustenStd": 22.78,
+      "mtldDickensMean": 78.2,
+      "mtldDickensStd": 17.11
+    },
+    {
+      "targetWords": 250,
+      "actualMeanWords": 300,
+      "pairCount": 64,
+      "rocAuc": 0.6172,
+      "mtldAustenMean": 95.12,
+      "mtldAustenStd": 13.33,
+      "mtldDickensMean": 91.21,
+      "mtldDickensStd": 21.95
+    },
+    {
+      "targetWords": 450,
+      "actualMeanWords": 518.3,
+      "pairCount": 64,
+      "rocAuc": 0.6855,
+      "mtldAustenMean": 96.91,
+      "mtldAustenStd": 12.91,
+      "mtldDickensMean": 92.84,
+      "mtldDickensStd": 16.81
+    },
+    {
+      "targetWords": 800,
+      "actualMeanWords": 854.8,
+      "pairCount": 64,
+      "rocAuc": 0.6836,
+      "mtldAustenMean": 96.08,
+      "mtldAustenStd": 13.62,
+      "mtldDickensMean": 89.48,
+      "mtldDickensStd": 14.21
+    }
+  ],
+  "syntheticShift": {
+    "label": "Synthetic rule-based LLM-style rewrite shift detection (distinct from cross-author attribution)",
+    "sourceWork": "Sense and Sensibility",
+    "valCount": 16,
+    "testCount": 24,
+    "meanOriginalCliches": 0,
+    "meanShiftedCliches": 2.17,
+    "results": {
+      "lengthOnly": {
+        "frozenThreshold": 0,
+        "testRocAuc": 0.5382,
+        "testF1": 0.6667,
+        "confusion": {
+          "tp": 12,
+          "fp": 12,
+          "tn": 0,
+          "fn": 0
+        }
+      },
+      "fullNoCliche": {
+        "frozenThreshold": 0.7654,
+        "testRocAuc": 0.9097,
+        "testF1": 0.7619,
+        "confusion": {
+          "tp": 8,
+          "fp": 1,
+          "tn": 11,
+          "fn": 4
+        }
+      },
+      "fullWithCliche": {
+        "frozenThreshold": 1.1856,
+        "testRocAuc": 1,
+        "testF1": 1,
+        "confusion": {
+          "tp": 12,
+          "fp": 0,
+          "tn": 12,
+          "fn": 0
+        }
+      }
+    }
+  },
+  "acceptance": {
+    "twoDocSameAuthor": {
+      "confidenceTier": "two-document-forensic",
+      "documentCount": 2,
+      "totalWords": 581,
+      "totalSentences": 43,
+      "recurrentPatternCount": 4,
+      "singleDocHabitCount": 4,
+      "lodoMaxW1": 2.604,
+      "lodoInstabilityFlag": false
+    },
+    "twoDocMixedRegister": {
+      "crossGenreStability": "divergent-registers",
+      "lodoMaxW1": 27.188,
+      "lodoInstabilityFlag": true,
+      "registerBandsObserved": [
+        "concise-direct",
+        "balanced-analytical"
+      ]
+    },
+    "structuralMatchBeatsTopic": {
+      "passed": true,
+      "topMatchId": "unrelated-topic-same-cadence",
+      "topDistance": 0.0724,
+      "runnerUpDistance": 3.6452
+    },
+    "extractionEmptyRejectionPassed": true,
+    "motivationLetterLoop": {
+      "blueprintSourceSafe": true,
+      "driftedAlignment": 40.8,
+      "faithfulAlignment": 61.1,
+      "comparableDistanceBefore": 1.8679,
+      "comparableDistanceAfter": 1.1322,
+      "comparableDistanceDelta": -0.7357,
+      "faithfulFactsPreserved": "5/5",
+      "faithfulRecommendation": "accept",
+      "substanceDropRecommendation": "reject-substance-loss",
+      "substanceDropMissingFacts": 4,
+      "substanceDropQualityRejected": true
+    }
+  }
+}

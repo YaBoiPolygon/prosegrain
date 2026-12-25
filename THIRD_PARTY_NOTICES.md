@@ -1,0 +1,23 @@
+# Third-Party Notices & Public-Domain Data Attribution
+
+## Software Licenses
+Original code in Prosegrain is licensed under the MIT License (`LICENSE`).
+
+Runtime dependencies included in builds:
+- **React & React DOM** — MIT License (Meta Platforms, Inc.)
+- **Mammoth** (`mammoth`) — BSD-2-Clause License (Michael Williamson) — used strictly for local raw-text DOCX extraction (`extractRawText`), without HTML rendering or external resource loading.
+- **PDF.js** (`pdfjs-dist`) — Apache License 2.0 (Mozilla Foundation) — bundled locally with its worker script for offline text-based PDF extraction; no CDN or remote worker is loaded.
+
+## Fonts & Assets
+Prosegrain Studio uses only local system typography stacks (`Georgia`, `Iowan Old Style`, `Palatino Linotype`, `ui-sans-serif`, `ui-monospace`). Zero hosted web fonts, external icon CDNs, or analytics scripts are loaded.
+
+## Public-Domain Literary Corpora (`bench/corpora/` & Literary Demo)
+Public-domain literary excerpts used for empirical benchmarking and the optional literary demo are derived from out-of-copyright 19th-century works sourced from Project Gutenberg plain UTF-8 texts, with all Project Gutenberg headers, footers, license notices, tables of contents, and chapter markers stripped prior to analysis:
+- Jane Austen, *Pride and Prejudice* (1813) — source edition PG #1342
+- Jane Austen, *Emma* (1815) — source edition PG #158
+- Jane Austen, *Sense and Sensibility* (1811) — source edition PG #161
+- Charles Dickens, *Great Expectations* (1861) — source edition PG #1400
+- Charles Dickens, *Oliver Twist* (1838) — source edition PG #730
+- Charles Dickens, *A Christmas Carol* (1843) — source edition PG #46
+
+Full retrieval timestamps, source URLs, and SHA-256 checksums are recorded in [`bench/PROVENANCE.json`](bench/PROVENANCE.json). All synthetic demo texts (`packages/core/src/demos.ts`) were freshly authored for Prosegrain under the MIT License.

@@ -1,0 +1,76 @@
+{
+  "manifestVersion": "1.0.0",
+  "preregisteredAt": "2026-12-25T10:40:00Z",
+  "preprocessingVersion": "pg-strip-v1",
+  "policy": {
+    "splitUnit": "whole-work (zero windows, sections, or duplicates shared across splits)",
+    "windowStrategy": "paragraph-aligned windows targeting 400-600 words",
+    "equalization": "equal query window count per work (24 windows per work per fold)",
+    "thresholdPolicy": "fit scaler/profile on train works only; select threshold on validation works maximizing 0.5*F1 + 0.5*BalancedAccuracy (preventing degenerate all-positive collapse); evaluate holdout works once with frozen threshold",
+    "positiveLabel": "same-author (true) vs different-author (false); higher alignment / lower distance favors positive",
+    "metricDirection": "distance metrics negated for ROC-AUC so higher score = more likely same-author",
+    "shiftPositiveLabel": "drifted-rewrite (true) vs faithful/original (false); higher raw distance favors drifted-rewrite"
+  },
+  "works": [
+    {
+      "id": "austen-pride",
+      "author": "Jane Austen",
+      "title": "Pride and Prejudice",
+      "year": 1813,
+      "gutenbergId": 1342,
+      "url": "https://www.gutenberg.org/cache/epub/1342/pg1342.txt",
+      "publicDomainStatus": "Public domain (published 1813; author died 1817)",
+      "primarySplit": "train"
+    },
+    {
+      "id": "austen-emma",
+      "author": "Jane Austen",
+      "title": "Emma",
+      "year": 1815,
+      "gutenbergId": 158,
+      "url": "https://www.gutenberg.org/cache/epub/158/pg158.txt",
+      "publicDomainStatus": "Public domain (published 1815; author died 1817)",
+      "primarySplit": "validation"
+    },
+    {
+      "id": "austen-sense",
+      "author": "Jane Austen",
+      "title": "Sense and Sensibility",
+      "year": 1811,
+      "gutenbergId": 161,
+      "url": "https://www.gutenberg.org/cache/epub/161/pg161.txt",
+      "publicDomainStatus": "Public domain (published 1811; author died 1817)",
+      "primarySplit": "test"
+    },
+    {
+      "id": "dickens-expectations",
+      "author": "Charles Dickens",
+      "title": "Great Expectations",
+      "year": 1861,
+      "gutenbergId": 1400,
+      "url": "https://www.gutenberg.org/cache/epub/1400/pg1400.txt",
+      "publicDomainStatus": "Public domain (published 1861; author died 1870)",
+      "primarySplit": "train"
+    },
+    {
+      "id": "dickens-oliver",
+      "author": "Charles Dickens",
+      "title": "Oliver Twist",
+      "year": 1838,
+      "gutenbergId": 730,
+      "url": "https://www.gutenberg.org/cache/epub/730/pg730.txt",
+      "publicDomainStatus": "Public domain (published 1838; author died 1870)",
+      "primarySplit": "validation"
+    },
+    {
+      "id": "dickens-carol",
+      "author": "Charles Dickens",
+      "title": "A Christmas Carol",
+      "year": 1843,
+      "gutenbergId": 46,
+      "url": "https://www.gutenberg.org/cache/epub/46/pg46.txt",
+      "publicDomainStatus": "Public domain (published 1843; author died 1870)",
+      "primarySplit": "test"
+    }
+  ]
+}
