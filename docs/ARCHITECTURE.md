@@ -24,25 +24,27 @@ flowchart LR
     S3["Draft Auditor & Sentence Heatmap"]
     S4["Structural Paragraph Matcher"]
     S5["Task Blueprint + Separate Quality Gate"]
-    S6["Bounded Diff & Aggregate Feedback"]
+    S6["Bounded Diff, Feedback & Span-Patch Runner"]
   end
 
   subgraph Surfaces["Execution Surfaces"]
     CLI["CLI (@prosegrain/cli)"]
+    MCP["Stdio MCP Server (@prosegrain/mcp)"]
     WEB["Static Browser Studio (apps/studio)"]
     BENCH["Offline Benchmark (bench/)"]
   end
 
   Inputs --> Extract --> Core
   Core --> CLI
+  Core --> MCP
   Core --> WEB
   Core --> BENCH
 ```
 
 ## Key Design Boundaries
 
-1. **Zero duplicated math:** `apps/studio` and `packages/cli` both import pure functions from `@prosegrain/core`. Neither re-implements cadence, Delta, MTLD, segmentation, or quality-gate logic.
-2. **I/O isolated in adapters:** `packages/core/src/*` (except `extract/`) contains zero filesystem, DOM, or network calls. File reading lives in `packages/cli` (Node `fs`) and `apps/studio` (`File.arrayBuffer()`).
+1. **Zero duplicated math:** `apps/studio`, `packages/cli`, and `packages/mcp` all import pure functions from `@prosegrain/core`. None re-implements cadence, Delta, MTLD, segmentation, or quality-gate logic.
+2. **I/O isolated in adapters:** `packages/core/src/*` (except `extract/`) contains zero filesystem, DOM, or network calls. File reading lives in `packages/cli` (Node `fs`), `packages/mcp` (optional startup `--profile` flag only — zero arbitrary path parameters in tool calls), and `apps/studio` (`File.arrayBuffer()`).
 3. **Strict client-side privacy:** `apps/studio` ships as a static Vite bundle under `/prosegrain/`. All document extraction (`mammoth`, bundled `pdfjs-dist` + static local `pdf.worker.min.mjs`) and stylometric scoring execute in local browser memory. Zero remote requests occur after initial asset load.
 4. **Source-safe persistence by default:** `toSourceSafeProfile()` strips raw prose snippets and document text; `FeedbackProfile` stores only clamped scalar deltas and content-free pair signatures—never paths or draft sentences.
-5. **Independent style and substance planes:** `auditDraft()` computes stylometric alignment; `evaluateQualityGate()` independently verifies required facts, metrics, entities, and claims to avoid; `compareRevisions()` rejects substance loss even when stylometric distance improves.
+5. **Independent style and substance planes:** `auditDraft()` computes stylometric alignment; `evaluateQualityGate()` independently verifies required facts, metrics, entities, and claims to avoid; `compareRevisions()` and `runBoundedRefinement()` reject and revert substance loss even when stylometric distance improves.

@@ -1,48 +1,72 @@
-# Prosegrain — Build Progress
+# Prosegrain — Build Progress & Release Verification
 
 ## Environment & Clock
 - Started: 2026-12-25 12:29 EET (10:29 UTC)
-- Hard cutoff: 2026-12-25 14:39 EET (12:39 UTC) · Handback buffer starts: 14:24 EET
+- Hard cutoff: 2026-12-25 14:39 EET (12:39 UTC) · Handback buffer: 14:24 EET
 - Machine: NixOS 26.11, i5-4300U (4 threads), 8 GB RAM, Node v24.22.3, npm 11.19.1, Python 3.14.10
-- Target repo: `YaBoiPolygon/prosegrain` (verified absent before init)
+- Public Repository: `https://github.com/YaBoiPolygon/prosegrain`
+- Deployed Live Studio: `https://yaboipolygon.github.io/prosegrain/`
+- Social Preview Asset: `docs/assets/social-preview.png` (1280×640 PNG; upload via GitHub Settings → General → Social preview)
 
-## Milestones
+## Completed Milestones
 
-### Phase 0: Scaffold, Public Repo, Actions Pages (In Progress)
-- [x] Verified clean workspace and absent `YaBoiPolygon/prosegrain`
-- [x] Initialized git repo and root workspace files (`package.json`, `tsconfig.base.json`, `LICENSE`, `VISION.md`, `DECISIONS.md`)
-- [ ] Install dependencies & lockfile
-- [ ] Push initial scaffold and enable GitHub Actions Pages
-- [ ] Verify early Pages deployment
+### Phase 0: Scaffold, Public Repo & Actions Pages
+- [x] Verified clean workspace (`~/Projects/prosegrain`) and absent `YaBoiPolygon/prosegrain` before creation
+- [x] Initialized strict TypeScript npm workspaces monorepo (`packages/core`, `packages/cli`, `packages/mcp`, `apps/studio`) with committed lockfile (`package-lock.json`)
+- [x] Configured GitHub Actions CI (`.github/workflows/ci.yml`) and GitHub Pages deployment (`.github/workflows/pages.yml`, `build_type: workflow`, HTTPS enforced)
 
-### Phase 1: Core Stylometry Engine, Document Extractors & CLI
-- [ ] Deterministic segmenter, tokenizer, UTF-16 span preservation
-- [ ] Full metrics: cadence ($W_1$, JS), burstiness, MTLD (bidirectional 0.72), Burrows'/Cosine Delta, punctuation/1k, starters, connectors, clichés
-- [ ] Two-document forensic profiling & LODO sensitivity
-- [ ] Paragraph structural matcher, bounded diff & aggregate feedback learning
-- [ ] Voice Spec exporter, Task + Voice-Clone Blueprint, Quality Gate, Surgical Refinement & Revision Verifier
-- [ ] Shared `.txt`/`.md`/`.docx`/`.pdf` extraction adapters with hard caps
-- [ ] CLI (`profile`, `audit`, `match`, `diff`, `export`, `blueprint`, `refine`)
-- [ ] Unit tests + analytical cross-checks (Node + Python verification)
+### Phase 1: Deterministic Stylometry Engine, Document Extractors, CLI, Runner & MCP
+- [x] Deterministic Unicode-aware prose segmenter preserving exact UTF-16 spans across CRLF, emoji surrogate pairs, abbreviations, decimals, dialogue, and fenced Markdown code (bit-for-bit Node/Chromium parity)
+- [x] Full transparent metrics: cadence ($W_1$ in words, base-2 JS distance, CV, Goh–Barabási burstiness $B$, sequential swing), bidirectional MTLD @ 0.72 (gated at ≥100 words), Burrows' & Cosine Delta over versioned 80-item function-word vocabulary (`en-fw-80-v1`) with single-author window-relative adaptation, punctuation/1k, starters, connectors, and literal editorial cliché flags (excluded from composite distance by default)
+- [x] Two-document forensic profiling with equal document weighting, recurrent vs. single-document habit separation, Leave-One-Document-Out (LODO) sensitivity, observed register ceilings, and explicit sample-count uncertainty
+- [x] Structural paragraph matcher (verified to rank structurally matching out-of-topic paragraph above mismatched same-topic paragraph)
+- [x] Bounded sentence diff and source-safe aggregate feedback learning (`median * n/(n+k)` shrinkage, duplicate rejection, zero raw text or paths)
+- [x] Task + Voice-Clone Blueprint, span-addressed Surgical Refinement Plan, independent substantive Quality Gate, and before/after Revision Verifier (`reject-substance-loss` when facts/metrics are dropped even if style improves)
+- [x] Shared local `.txt`, `.md`, `.docx` (Mammoth raw text only), and text-based `.pdf` (bundled PDF.js + local worker, zero CDN) extractors with hard file/byte/page/timeout caps
+- [x] CLI (`@prosegrain/cli`): `profile`, `audit`, `match`, `diff`, `export`, `blueprint`, `refine`, `verify-revision`
+- [x] Bounded `draft → audit → targeted patch → verify → accept/revert` runner (`runBoundedRefinement`, `applySpanPatches`) with verified deterministic mock tests (accept, substance-loss rollback, fail-closed invalid/overlapping span rejection)
+- [x] Official TypeScript SDK stdio MCP server (`@prosegrain/mcp`) exposing 5 schema-validated tools with zero arbitrary filesystem reads (inline JSON or startup-pinned `--profile` only), verified over stdio JSON-RPC via temporary client registration config
 
-### Phase 2: Studio Web Workbench & GitHub Pages
-- [ ] First-viewport four-format uploader + editable preview + warnings
-- [ ] Corpus & Forensic 2-doc Profile view
-- [ ] Draft Audit, inline sentence heatmap, selection inspector, SVG cadence & z-score charts
-- [ ] Full Blueprint -> Paste-back -> Audit -> Surgical Rewrite -> Before/After Quality-Gated Review loop
-- [ ] Diff & Source-Safe Export view
-- [ ] Zero-network offline verification + subpath `/prosegrain/` verification
+### Phase 2: Zero-Backend Static Web Studio (GitHub Pages)
+- [x] First-viewport "Drop your writing" four-format uploader + paste + keyboard file chooser + editable extraction preview + "Build my voice profile"
+- [x] Warm-paper editorial workbench (`#F6F3EC`) with serif prose, compact sans/monospace evidence, desktop two-column heatmap + inspector, SVG cadence overlay & diverging z-score chart, and single-column mobile layout
+- [x] Full free rewrite loop in Studio (Brief → Blueprint → Paste-back Audit → Surgical Rewrite Instructions → Before/After Quality-Gated Review with negative substance-drop control)
+- [x] Verified zero console errors, zero 404s, zero external requests, zero typing-triggered fetches, 100% offline operation (`context.setOffline(true)`), and live `/prosegrain/` subpath + PDF.js worker verification on GitHub Pages
 
-### Phase 3: Empirical Benchmark & Acceptance Experiments
-- [ ] Pre-registered manifest & provenance (`bench/manifest.json`, `bench/PROVENANCE.md`)
-- [ ] Public-domain Austen & Dickens corpus preparation (clean stripped excerpts, checksums)
-- [ ] Cross-work pilot, ablations, length sensitivity, synthetic shift experiment
-- [ ] Two-document 4-format + motivation-letter acceptance experiments (including negative fact-drop rejection)
-- [ ] Generated `bench/results.json`, `bench/REPORT.md`, and SVG figures
+### Phase 3: Offline Empirical Benchmarks & Numerical Cross-Checks
+- [x] Pre-registered manifest (`bench/manifest.json`) and SHA-256 provenance (`bench/PROVENANCE.json`) over 6 stripped public-domain novels (Austen × 3, Dickens × 3)
+- [x] **Pilot 1 — Whole-Work Cross-Author Holdout (96 pairs, 24 windows/work, zero leakage):**
+  - `cosine-delta-only`: Val AUC `0.9301`, Holdout ROC-AUC **`0.8615`**, F1 **`0.7879`** (`TP=39, FP=12, TN=36, FN=9`)
+  - `full-minus-cadence`: Holdout ROC-AUC **`0.8537`**, F1 **`0.7835`**
+  - `full-model` (5 weighted families): Holdout ROC-AUC **`0.7591`**, F1 **`0.7000`** (`TP=35, FP=17, TN=31, FN=13`)
+  - `word-overlap-baseline`: Holdout ROC-AUC `0.7478`, F1 `0.6329`
+  - `full-minus-function-words`: Holdout ROC-AUC `0.5920` · `cadence-only`: `0.5113` · `length-only`: `0.5024`
+  - **3-Fold Whole-Work Rotation (Full Model):** Holdout ROC-AUC range `0.7010–0.7591` (mean `0.7357`) vs. word overlap `0.5911–0.7478` (mean `0.6452`)
+- [x] **Pilot 2 — Synthetic Style-Shift (explicitly labeled rule-based rewrites, 24 holdout windows):**
+  - `lengthOnly`: ROC-AUC `0.5382` · `fullNoCliche` (no cliché list): ROC-AUC **`0.9097`**, F1 `0.7619` · `fullWithCliche`: `1.0000`
+- [x] **Pilot 3 — Two-Document Forensic & Motivation-Letter Acceptance:**
+  - Same-author synthetic pair LODO max $W_1 = 2.604$w vs. mixed-register LODO max $W_1 = 27.188$w (`instabilityFlag = true`)
+  - Structural retrieval distance `0.0724` (cadence match, different topic) beats `3.6452` (same topic, mismatched cadence)
+  - Motivation-letter faithful revision: comparable distance `1.8679 → 1.1322`, Alignment `40.8 → 61.1`, `5/5` facts → `accept`; substance-drop negative control (4 dropped facts) → `reject-substance-loss` (CLI exit `2`)
+- [x] Independent Python cross-check (`bench/verify_math.py`): exact agreement to 10 decimal places on all 7 primitives (`w1`, `jsd`, `jsdist`, `mtld`, `burrows`, `cosine`, `auc`)
 
-### Phase 4: Polish, Screenshots/GIF, Clean-Clone Verification & Handback
-- [ ] Playwright desktop/mobile screenshots + short demo GIF + 1280x640 social preview
-- [ ] Comprehensive `README.md`, `docs/ARCHITECTURE.md`, `docs/METHODS.md`, `THIRD_PARTY_NOTICES.md`
-- [ ] Clean-clone build/test/bench verification
-- [ ] Privacy audit (no private data, paths, or secrets in git/assets)
-- [ ] Green GitHub Actions CI + live Pages verification + Atlas handback
+### Phase 4: Visual Assets, Clean-Clone Verification & Privacy Audit
+- [x] Real Playwright screenshots (`studio-intake.png`, `studio-audit-desktop.png`, `studio-workflow.png`, `studio-mobile.png`), workflow demo GIF (`prosegrain-demo.gif`), and 1280×640 social preview (`social-preview.png`) visually inspected
+- [x] Fresh clean clone from `https://github.com/YaBoiPolygon/prosegrain.git` verified (`npm ci`, `typecheck`, `build`, `test`, `bench`, `verify:math`)
+- [x] Privacy firewall audit (`node scripts/privacy_audit.mjs`): PASSED across 76 repository files (0 home paths, 0 tokens, 0 private references)
+
+## Tested Commands
+- `npm run typecheck` (all 4 workspaces)
+- `npm run build` (`@prosegrain/core`, `@prosegrain/cli`, `@prosegrain/mcp`, `@prosegrain/studio`)
+- `npm test` (20/20 tests: 17 core + 2 CLI + 1 MCP stdio integration)
+- `npm run bench` (offline benchmark + SVG figure generation)
+- `npm run verify:math` (Python independent cross-check)
+- `npm run verify:studio` (headless Chromium verification at `/prosegrain/`, 4-format upload, offline mode, GIF & social preview)
+- `node scripts/privacy_audit.mjs`
+
+## Known Limits & Outstanding Items
+- **Language scope:** English prose v1 (function-word vocabulary `en-fw-80-v1` and cliché list are English-only; non-Latin / very short texts degrade honestly to `unavailable` / `provisional`).
+- **Two-document cross-genre uncertainty:** Two documents reveal within-work habits and LODO variance, not cross-genre stability; global alignment remains explicitly marked `provisional`.
+- **Corpus size:** Offline literary pilot covers 6 independent 19th-century novels (2 authors × 3 works); window-level confidence intervals are intentionally omitted due to within-novel correlation.
+- **GitHub Social Preview upload:** `docs/assets/social-preview.png` (1280×640) is committed in the repo and still needs one-click upload in GitHub Repository Settings → General → Social preview (GitHub REST API does not support uploading social preview images programmatically).
+- **Live external LLM adapters:** Optional BYOK/CLI adapters for `runBoundedRefinement()` are intentionally left unconfigured/opt-in outside the zero-API Studio; only deterministic mock generators are verified in CI.

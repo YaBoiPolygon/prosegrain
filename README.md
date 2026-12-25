@@ -70,8 +70,9 @@ Held-out *Sense and Sensibility* windows vs. subtle same-topic transformations (
 ```mermaid
 flowchart LR
   Inputs[".txt / .md / .docx / .pdf / Paste"] --> Extract["@prosegrain/core/extract<br/>(Mammoth Raw + Local PDF.js + Caps)"]
-  Extract --> Core["@prosegrain/core<br/>(Segmenter · Profile · Audit · Match · Diff · Blueprint · Quality Gate)"]
+  Extract --> Core["@prosegrain/core<br/>(Segmenter · Profile · Audit · Match · Diff · Blueprint · Quality Gate · Runner)"]
   Core --> CLI["@prosegrain/cli<br/>(Node 24 Binary)"]
+  Core --> MCP["@prosegrain/mcp<br/>(Stdio MCP Server)"]
   Core --> Studio["apps/studio<br/>(Zero-Backend Static Web Workbench)"]
   Core --> Bench["bench/<br/>(Offline Reproducible Proof)"]
 ```
@@ -80,7 +81,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/METHODS.md`](docs/
 
 ---
 
-## Quickstart (CLI & Node Library)
+## Quickstart (CLI, Node Library & MCP Server)
 
 Requires **Node.js ≥ 22** (tested on Node 24).
 
@@ -121,10 +122,25 @@ npm run prosegrain -- diff draft.md revised.md --record-feedback feedback.json -
 npm run prosegrain -- export profile.json --format md --out voice-spec.md
 ```
 
+### Stdio MCP Server (Claude Code / Codex / T3 Code / Antigravity)
+
+`@prosegrain/mcp` exposes 5 schema-validated tools over stdio (`prosegrain_build_profile`, `prosegrain_audit_draft`, `prosegrain_match_paragraphs`, `prosegrain_export_voice_spec`, `prosegrain_verify_revision`) built on `@modelcontextprotocol/sdk`. Tools accept only inline text/profile JSON or a single profile explicitly pinned at startup via `--profile` — **zero arbitrary filesystem reads**.
+
+```json
+{
+  "mcpServers": {
+    "prosegrain": {
+      "command": "node",
+      "args": ["/path/to/prosegrain/packages/mcp/dist/server.js", "--profile", "/path/to/profile.json"]
+    }
+  }
+}
+```
+
 ### Node / TypeScript Library
 
 ```ts
-import { buildProfile, auditDraft, buildBlueprint, compareRevisions } from "@prosegrain/core";
+import { buildProfile, auditDraft, runBoundedRefinement } from "@prosegrain/core";
 
 const profile = buildProfile([
   { id: "doc-1", title: "Design Note", text: doc1Text },
@@ -134,6 +150,8 @@ const profile = buildProfile([
 const report = auditDraft(draftText, profile);
 console.log(report.alignmentIndex, report.cadenceW1, report.burrowsDelta);
 ```
+
+`@prosegrain/core` also exports `runBoundedRefinement()` and `applySpanPatches()` — a strictly separated `draft → audit → targeted patch → verify → accept/revert` runner that enforces hard iteration caps, fails closed on stale/overlapping UTF-16 spans, and automatically reverts any candidate that drops required facts or fails to improve alignment (verified with deterministic mock generators; live external adapters remain opt-in outside the Studio).
 
 ---
 

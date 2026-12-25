@@ -7,6 +7,7 @@ Runtime dependencies included in builds:
 - **React & React DOM** — MIT License (Meta Platforms, Inc.)
 - **Mammoth** (`mammoth`) — BSD-2-Clause License (Michael Williamson) — used strictly for local raw-text DOCX extraction (`extractRawText`), without HTML rendering or external resource loading.
 - **PDF.js** (`pdfjs-dist`) — Apache License 2.0 (Mozilla Foundation) — bundled locally with its worker script for offline text-based PDF extraction; no CDN or remote worker is loaded.
+- **Model Context Protocol TypeScript SDK** (`@modelcontextprotocol/sdk`) & **Zod** (`zod`) — MIT License — used exclusively by the optional local stdio server (`@prosegrain/mcp`) for JSON-RPC transport and input schema validation.
 
 ## Fonts & Assets
 Prosegrain Studio uses only local system typography stacks (`Georgia`, `Iowan Old Style`, `Palatino Linotype`, `ui-sans-serif`, `ui-monospace`). Zero hosted web fonts, external icon CDNs, or analytics scripts are loaded.

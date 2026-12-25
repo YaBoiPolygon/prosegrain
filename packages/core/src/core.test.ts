@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   SYNTHETIC_TWO_DOC_DEMO,
+  applySpanPatches,
   auditDraft,
   buildBlueprint,
   buildProfile,
@@ -19,6 +20,7 @@ import {
   jensenShannonDivergence,
   matchParagraphs,
   rocAuc,
+  runBoundedRefinement,
   segmentDocument,
   toSourceSafeProfile,
   updateFeedbackProfile,
@@ -393,3 +395,149 @@ describe("four-format local document extraction (.txt, .md, .docx, .pdf)", () =>
     assert.equal(emptyTxt.ok, false);
   });
 });
+
+describe("bounded refinement runner (verified mock automation)", () => {
+  it("accepts faithful span-addressed patches and records full voice + quality history", async () => {
+    const profile = buildProfile(SYNTHETIC_TWO_DOC_DEMO.documents, { includeText: true });
+    const mockFaithfulGenerator = {
+      name: "deterministic-faithful-mock",
+      verificationStatus: "verified-mock" as const,
+      proposePatches(ctx: { iteration: number; currentDraft: string }) {
+        if (ctx.iteration > 1) return [];
+        return [
+          {
+            start: 0,
+            end: ctx.currentDraft.length,
+            expectedPriorText: ctx.currentDraft,
+            replacementText: SYNTHETIC_TWO_DOC_DEMO.faithfulDraft,
+            reason: "Replace drifted phrasing while preserving all 5 required facts.",
+          },
+        ];
+      },
+    };
+
+    const res = await runBoundedRefinement(
+      SYNTHETIC_TWO_DOC_DEMO.driftedDraft,
+      profile,
+      SYNTHETIC_TWO_DOC_DEMO.brief,
+      mockFaithfulGenerator,
+      { maxIterations: 3 }
+    );
+
+    assert.equal(res.generatorVerificationStatus, "verified-mock");
+    assert.equal(res.acceptedIterations, 1);
+    assert.equal(res.finalDraft, SYNTHETIC_TWO_DOC_DEMO.faithfulDraft);
+    assert.equal(res.history[0]?.decision, "accepted");
+    assert.equal(res.finalQualityGate.automatedStatus, "pass");
+    assert.ok((res.finalAudit.alignmentIndex ?? 0) > (res.initialAudit.alignmentIndex ?? 0));
+  });
+
+  it("reverts and halts when a candidate drops required facts even if style improves", async () => {
+    const profile = buildProfile(SYNTHETIC_TWO_DOC_DEMO.documents, { includeText: true });
+    const adversarialSubstanceDropMock = {
+      name: "adversarial-fact-drop-mock",
+      verificationStatus: "verified-mock" as const,
+      proposePatches(ctx: { currentDraft: string }) {
+        return [
+          {
+            start: 0,
+            end: ctx.currentDraft.length,
+            expectedPriorText: ctx.currentDraft,
+            replacementText: SYNTHETIC_TWO_DOC_DEMO.substanceDropCandidate,
+            reason: "Shorten draft by deleting metrics.",
+          },
+        ];
+      },
+    };
+
+    const res = await runBoundedRefinement(
+      SYNTHETIC_TWO_DOC_DEMO.driftedDraft,
+      profile,
+      SYNTHETIC_TWO_DOC_DEMO.brief,
+      adversarialSubstanceDropMock,
+      { maxIterations: 3 }
+    );
+
+    assert.equal(res.acceptedIterations, 0);
+    assert.equal(res.stoppedReason, "reverted-substance-loss");
+    assert.equal(res.finalDraft, SYNTHETIC_TWO_DOC_DEMO.driftedDraft);
+    assert.equal(res.history[0]?.decision, "reverted-substance-loss");
+  });
+
+  it("fails closed on mismatched prior text or overlapping spans without mutating draft", async () => {
+    const sample = "Alpha sentence. Beta sentence.";
+    const mismatch = applySpanPatches(sample, [
+      { start: 0, end: 5, expectedPriorText: "WRONG", replacementText: "Gamma" },
+    ]);
+    assert.equal(mismatch.ok, false);
+    assert.equal(mismatch.patchedText, sample);
+
+    const overlap = applySpanPatches(sample, [
+      { start: 0, end: 10, expectedPriorText: sample.slice(0, 10), replacementText: "X" },
+      { start: 5, end: 15, expectedPriorText: sample.slice(5, 15), replacementText: "Y" },
+    ]);
+    assert.equal(overlap.ok, false);
+    assert.equal(overlap.patchedText, sample);
+
+    const profile = buildProfile(SYNTHETIC_TWO_DOC_DEMO.documents, { includeText: false });
+    const staleSpanMock = {
+      name: "stale-span-mock",
+      verificationStatus: "verified-mock" as const,
+      proposePatches() {
+        return [{ start: 0, end: 12, expectedPriorText: "STALE_TEXT!!", replacementText: "Updated" }];
+      },
+    };
+    const res = await runBoundedRefinement(
+      SYNTHETIC_TWO_DOC_DEMO.driftedDraft,
+      profile,
+      SYNTHETIC_TWO_DOC_DEMO.brief,
+      staleSpanMock
+    );
+    assert.equal(res.acceptedIterations, 0);
+    assert.equal(res.stoppedReason, "invalid-span-patch");
+    assert.equal(res.finalDraft, SYNTHETIC_TWO_DOC_DEMO.driftedDraft);
+  });
+});
+
+describe("robustness perturbations & language/length limits", () => {
+  it("keeps audit scores invariant under CRLF vs LF and smart-quote vs straight-quote formatting", () => {
+    const profile = buildProfile(SYNTHETIC_TWO_DOC_DEMO.documents, { includeText: false });
+    const baseDraft = SYNTHETIC_TWO_DOC_DEMO.faithfulDraft;
+    const crlfSmartDraft = baseDraft
+      .replace(/\n/g, "\r\n")
+      .replace(/'/g, "\u2019")
+      .replace(/"([^"]*)"/g, "\u201c$1\u201d");
+
+    const a1 = auditDraft(baseDraft, profile);
+    const a2 = auditDraft(crlfSmartDraft, profile);
+
+    assert.equal(a1.alignmentIndex, a2.alignmentIndex);
+    assert.equal(a1.rawCompositeDistance, a2.rawCompositeDistance);
+    assert.equal(a1.cadenceW1, a2.cadenceW1);
+    assert.equal(a1.sentences.length, a2.sentences.length);
+  });
+
+  it("gates tiny/short drafts (<100w) and degrades honestly on non-English / non-Latin input", () => {
+    const profile = buildProfile(SYNTHETIC_TWO_DOC_DEMO.documents, { includeText: false });
+
+    const tinyReport = auditDraft("Short note only. Too brief for lexical diversity.", profile);
+    assert.equal(tinyReport.draftMtld.status, "unavailable");
+    assert.equal(tinyReport.alignmentStatus, "unavailable");
+    assert.equal(tinyReport.alignmentIndex, null);
+
+    const shortReport = auditDraft(
+      "We measured write latency across four runs on a small laptop. Every trial logged raw per-second buckets instead of smoothed averages. The first two runs stayed below forty milliseconds, while the third run stalled briefly during background compaction. That single spike exposed the lock wait immediately without extra instrumentation.",
+      profile
+    );
+    assert.equal(shortReport.draftMtld.status, "unavailable");
+    assert.equal(shortReport.alignmentStatus, "provisional");
+
+    const nonLatinReport = auditDraft(
+      "이 문장은 영어 산문 모델의 적용 범위를 벗어난 한국어 테스트 문장입니다. 스타일 분석기는 영어가 아닌 입력에 대해 과신된 점수를 출력해서는 안 됩니다.",
+      profile
+    );
+    assert.equal(nonLatinReport.draftMtld.status, "unavailable");
+    assert.notEqual(nonLatinReport.alignmentStatus, "calibrated");
+  });
+});
+

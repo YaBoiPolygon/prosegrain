@@ -11,17 +11,19 @@
   "workspaces": [
     "packages/core",
     "packages/cli",
+    "packages/mcp",
     "apps/studio"
   ],
   "scripts": {
-    "build": "npm run build -w @prosegrain/core && npm run build -w @prosegrain/cli && npm run build -w @prosegrain/studio",
-    "typecheck": "npm run build -w @prosegrain/core && npm run typecheck -w @prosegrain/cli && npm run typecheck -w @prosegrain/studio",
-    "test": "npm run test -w @prosegrain/core && npm run test -w @prosegrain/cli",
+    "build": "npm run build -w @prosegrain/core && npm run build -w @prosegrain/cli && npm run build -w @prosegrain/mcp && npm run build -w @prosegrain/studio",
+    "typecheck": "npm run build -w @prosegrain/core && npm run typecheck -w @prosegrain/cli && npm run typecheck -w @prosegrain/mcp && npm run typecheck -w @prosegrain/studio",
+    "test": "npm run test -w @prosegrain/core && npm run test -w @prosegrain/cli && npm run test -w @prosegrain/mcp",
     "bench": "node bench/run_bench.mjs",
     "verify:math": "python3 bench/verify_math.py",
     "verify:studio": "node scripts/verify_studio.mjs",
     "dev": "npm run dev -w @prosegrain/studio",
-    "prosegrain": "node packages/cli/dist/cli.js"
+    "prosegrain": "node packages/cli/dist/cli.js",
+    "prosegrain-mcp": "node packages/mcp/dist/server.js"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
