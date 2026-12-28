@@ -17,7 +17,7 @@ import {
   type RejectedDocument,
 } from "@prosegrain/core/extract";
 import { LOCAL_PDF_WORKER_SRC } from "./pdfWorker";
-import { WaterGridCanvas } from "./components/WaterGridCanvas";
+import { PoolBackdrop } from "./pool/PoolBackdrop";
 import { AnalysisView } from "./components/AnalysisView";
 import {
   LocalRewriteWorkerClient,
@@ -56,7 +56,7 @@ function countWordsQuick(text: string): number {
 export function App() {
   const [pageView, setPageView] = useState<PageView>("editor");
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>("input");
-  const [gridDisabled, setGridDisabled] = useState(false);
+  const [finishedCount, setFinishedCount] = useState(0);
 
   // Pristine start: zero demo samples selected on first load
   const [isDemoMode, setIsDemoMode] = useState(false);
@@ -341,6 +341,7 @@ export function App() {
     setShowRewriteSheet(false);
     setRewriteError(null);
     setWorkspaceMode("result");
+    setFinishedCount((n) => n + 1);
     setMobilePane("rewrite");
     setLiveAnnouncement(
       resultVerification.blockSilentReplace
@@ -508,7 +509,7 @@ export function App() {
 
   return (
     <>
-      <WaterGridCanvas paused={isRunningRewrite} disabled={gridDisabled} />
+      <PoolBackdrop paused={isRunningRewrite} finished={finishedCount} block={pageView === "editor"} />
 
       <div className="app-root">
         <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
@@ -540,15 +541,6 @@ export function App() {
             <button
               type="button"
               className="nav-link"
-              onClick={() => setGridDisabled((v) => !v)}
-              aria-pressed={gridDisabled}
-              title="Toggle decorative background water grid"
-            >
-              {gridDisabled ? "Show grid" : "Hide grid"}
-            </button>
-            <button
-              type="button"
-              className="nav-link"
               onClick={() => setPageView(pageView === "analysis" ? "editor" : "analysis")}
               aria-current={pageView === "analysis" ? "page" : undefined}
             >
@@ -565,7 +557,6 @@ export function App() {
             revisedText={rewrittenText}
             brief={brief}
             isDemoMode={isDemoMode}
-            onBackToEditor={() => setPageView("editor")}
             onUpdateDocumentText={(id, text) =>
               setDocuments((prev) => prev.map((d) => (d.id === id ? { ...d, text } : d)))
             }
@@ -594,7 +585,7 @@ export function App() {
                 sound like you.
               </h1>
               <p className="hero-sub">
-                Add a few things you’ve written. Paste a draft and rewrite it in your own voice.
+                Add a few things you’ve written. Paste a draft and rewrite it in your own voice.{" "}
                 <button
                   type="button"
                   className="example-link"

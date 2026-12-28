@@ -15,7 +15,11 @@ Optional opt-in browser-local model weights (downloaded directly from Hugging Fa
 - **`HuggingFaceTB/SmolLM2-360M-Instruct`** (ONNX `int8`, ~350 MB) — Apache License 2.0 (CPU/WebAssembly fallback).
 
 ## Fonts & Assets
-Prosegrain Studio uses only local system typography stacks (`Georgia`, `Iowan Old Style`, `Palatino Linotype`, `ui-sans-serif`, `ui-monospace`). Zero hosted web fonts, external icon CDNs, or analytics scripts are loaded.
+All of these are served from the site itself. No font CDN, icon CDN or analytics script is loaded.
+- **three.js** (`three`), MIT License. Includes `GLTFLoader` and the **meshoptimizer** decoder (MIT, Arseny Kapoulkine).
+- **Besley** (Owen Earl, indestructible type*) and **Schibsted Grotesk** (Schibsted, Bakken & Bæck), SIL Open Font License 1.1, via Fontsource. The letter on the 3D type block is Besley's "P".
+- **Kloofendal 48d Partly Cloudy (Pure Sky)** HDRI and **Marble 01** texture, [Poly Haven](https://polyhaven.com), CC0. Reduced by `tools/blender/pool_textures.py` to `sky.webp` and `stone.webp`.
+- **`type-block.glb`** was modelled and baked for this project by `tools/blender/type_block.py`.
 
 ## Public-Domain Literary Corpora (`bench/corpora/` & Literary Demo)
 Public-domain literary excerpts used for empirical benchmarking and the optional literary demo are derived from out-of-copyright 19th-century works sourced from Project Gutenberg plain UTF-8 texts, with all Project Gutenberg headers, footers, license notices, tables of contents, and chapter markers stripped prior to analysis:

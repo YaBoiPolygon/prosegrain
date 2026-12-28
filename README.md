@@ -4,7 +4,7 @@
 
 [**Launch Live Studio →**](https://yaboipolygon.github.io/prosegrain/) · [Methodology & Math](docs/METHODS.md) · [Architecture](docs/ARCHITECTURE.md) · [Empirical Benchmark Report](bench/REPORT.md) · [Engineering Decisions](DECISIONS.md)
 
-![Prosegrain Studio — Single-Screen Voice Rewrite Workspace](docs/assets/studio-intake.png)
+![Prosegrain Studio: a sheet of paper at the edge of a pool, with the draft editor on it](docs/assets/studio-intake.png)
 
 > **Not an "AI detector" black box.** Prosegrain never outputs an authorship probability or AI-misconduct score. Every number is an auditable statistical distance (Burrows' & Cosine Delta, 1D Wasserstein-1 cadence distance, base-2 Jensen–Shannon distance, bidirectional MTLD @ 0.72, punctuation & connector rates) measuring alignment against *your own* reference prose.
 
@@ -17,9 +17,11 @@
    - **Run in browser (opt-in):** Runs a pinned Apache-2.0 ONNX model (`Qwen2.5-0.5B-Instruct` `q4f16` on WebGPU, or `SmolLM2-360M-Instruct` `int8` on CPU/WebAssembly) inside a lazily-loaded Web Worker (`@huggingface/transformers@3.8.1`). Zero model bytes load before opt-in, and zero user prose appears in model asset fetches.
    - **Copy & paste (no key needed):** Copy the measured voice-guided rewrite prompt to your own AI chat and paste the rewritten draft back for local fact verification and side-by-side comparison.
    - **Connect API provider (optional BYOK):** Connect an OpenAI-compatible endpoint with an in-memory-only API key (never stored in browser storage, URLs, or logs), exact outbound payload preview, and an explicit consent checkbox.
-3. **Fact-preserving verification & secondary `Analysis` view:** Every rewrite candidate is checked locally against the original draft's numbers, percentages, dates, URLs, named entities, and qualifiers—blocking silent replacement when substance drops. Open **Analysis** anytime for the full sentence-by-sentence drift heatmap, LODO diagnostics, Quality Gate, and source-safe profile import/export.
+3. **Fact-preserving verification & secondary `Analysis` view:** Every rewrite candidate is checked locally against the original draft's numbers, percentages, dates, URLs, named entities, and qualifiers—blocking silent replacement when substance drops. Open **Analysis** for a written report: one plain verdict, up to five findings with a chart and a note on how sure each one is, and your draft with its drift underlined. The numbers sit behind **Show the math**, followed by leave-one-out checks, the revision check and source-safe profile import/export.
 
-![Prosegrain Studio — Verified Rewrite & Secondary Analysis Workbench](docs/assets/studio-analysis-desktop.png)
+![The Analysis report: a verdict sentence, then findings with charts](docs/assets/studio-analysis-desktop.png)
+
+The water is a small WebGL2 simulation that answers to the pointer. It rests while you write or while a rewrite runs, holds still under `prefers-reduced-motion`, and stays a picture on machines without a GPU ([ADR-013 and 014](DECISIONS.md)).
 
 ---
 

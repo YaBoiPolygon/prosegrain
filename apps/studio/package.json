@@ -11,15 +11,20 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@fontsource-variable/besley": "^6.0.0",
+    "@fontsource-variable/schibsted-grotesk": "^6.0.1",
     "@huggingface/transformers": "3.8.1",
     "@prosegrain/core": "0.1.0",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",
+    "@types/three": "^0.188.0",
     "@vitejs/plugin-react": "^4.4.1",
+    "gltfpack": "^1.3.0",
     "vite": "^6.3.5"
   }
 }

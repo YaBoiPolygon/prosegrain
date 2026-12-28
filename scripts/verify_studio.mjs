@@ -12,7 +12,8 @@
  *  - Secondary Analysis view with Node-vs-Chromium parity, Motivation Letter Quality Gate, safe profile export, and Back to editor
  *  - 100% offline resilience
  *  - Responsive reflow at 390px mobile and 200% zoom (640px CSS width) with zero horizontal overflow
- *  - prefers-reduced-motion: reduce and water-grid toggle ("Hide grid")
+ *  - The pool: no decoration controls, never hit-tested, ripples only while the pointer is in use, rests while a field is
+ *    in use or a rewrite runs, one still frame under prefers-reduced-motion, poster only without a real GPU
  *  - Zero console/page errors, zero 404s, zero external fetches, zero typing-triggered fetches
  */
 import fs from "node:fs";
@@ -38,6 +39,9 @@ const MIME_TYPES = {
   ".json": "application/json; charset=utf-8",
   ".png": "image/png",
   ".wasm": "application/wasm",
+  ".webp": "image/webp",
+  ".woff2": "font/woff2",
+  ".glb": "model/gltf-binary",
 };
 
 function findChromium() {
@@ -245,50 +249,11 @@ async function assertNoHorizontalOverflow(page, label) {
   }
 }
 
-async function generateSocialPreview(browser, benchResults) {
+async function generateSocialPreview(browser, url) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 640 } });
-  const primary = benchResults.primarySplit.metrics;
-  const html = `<!doctype html>
-<html><head><meta charset="utf-8"><style>
-  * { box-sizing: border-box; }
-  body {
-    margin: 0; width: 1280px; height: 640px;
-    background: radial-gradient(circle at 50% 0%, #101926 0%, #05080f 75%);
-    color: #e6eef8; font-family: system-ui, -apple-system, sans-serif;
-    padding: 56px 68px; display: flex; flex-direction: column; justify-content: space-between;
-    border: 1px solid rgba(130, 178, 224, 0.25);
-  }
-  .eyebrow { font-family: ui-monospace, monospace; font-size: 16px; letter-spacing: 0.08em; text-transform: uppercase; color: #82b2e0; font-weight: 600; }
-  h1 {
-    font-size: 68px; margin: 14px 0 14px 0; letter-spacing: -0.03em; line-height: 1.04; font-weight: 700;
-    color: #eef5fc;
-    text-shadow: 0 2px 0 #182334, 0 5px 0 #0d1522, 0 14px 32px rgba(2, 6, 14, 0.85);
-  }
-  .sub { font-size: 24px; color: #9ab0c8; max-width: 920px; line-height: 1.4; margin: 0; }
-  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-top: 26px; }
-  .box { background: rgba(13, 20, 32, 0.88); border: 1px solid rgba(154, 184, 214, 0.18); border-radius: 12px; padding: 18px 20px; }
-  .k { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: #8b9eb4; }
-  .v { font-family: ui-monospace, monospace; font-size: 30px; font-weight: 700; color: #d6e9fb; margin-top: 8px; }
-  .d { font-size: 13px; color: #8b9eb4; margin-top: 5px; }
-  .footer { display: flex; justify-content: space-between; align-items: center; font-family: ui-monospace, monospace; font-size: 16px; color: #8b9eb4; border-top: 1px solid rgba(154, 184, 214, 0.16); padding-top: 18px; }
-</style></head><body>
-  <div>
-    <div class="eyebrow">Prosegrain · Local-First Voice Rewriting &amp; Stylometry</div>
-    <h1>Make this draft sound like you.</h1>
-    <p class="sub">Add a few things you’ve written. Paste a draft and rewrite it in your own voice—with local style measurement and fact-preserving verification.</p>
-  </div>
-  <div class="grid">
-    <div class="box"><div class="k">4 Local Formats</div><div class="v">.txt .md .docx .pdf</div><div class="d">In-browser extraction, zero server</div></div>
-    <div class="box"><div class="k">Cosine Delta AUC</div><div class="v">${primary["cosine-delta-only"].testRocAuc.toFixed(3)}</div><div class="d">Unseen whole-work holdout</div></div>
-    <div class="box"><div class="k">Subtle Shift AUC</div><div class="v">${benchResults.syntheticShift.results.fullNoCliche.testRocAuc.toFixed(3)}</div><div class="d">Stylometry without cliché list</div></div>
-    <div class="box"><div class="k">Privacy Model</div><div class="v">0 Uploads</div><div class="d">Local analysis · opt-in generation</div></div>
-  </div>
-  <div class="footer">
-    <span>yaboipolygon.github.io/prosegrain</span>
-    <span>TypeScript Core · CLI · MCP Server · Static Studio</span>
-  </div>
-</body></html>`;
-  await page.setContent(html);
+  await page.goto(url, { waitUntil: "networkidle" });
+  await page.waitForSelector(".pool canvas[data-ready]", { timeout: 12000 }).catch(() => {});
+  await page.waitForTimeout(1200);
   await page.screenshot({ path: path.join(ASSETS_DIR, "social-preview.png") });
   await page.close();
 }
@@ -304,7 +269,7 @@ async function main() {
     executablePath: chromiumPath,
     headless: true,
     env: { ...process.env, TMPDIR: "/tmp" },
-    args: ["--no-sandbox", "--disable-gpu"],
+    args: ["--no-sandbox", ...(process.env.VERIFY_NO_GPU ? ["--disable-gpu"] : ["--use-angle=gl-egl", "--ignore-gpu-blocklist"])],
   });
 
   try {
@@ -347,7 +312,9 @@ async function main() {
         const isMockProviderReq =
           allowMockProvider &&
           url === `http://127.0.0.1:${port}/mock-provider/v1/chat/completions`;
-        if (!isLocalLazyAsset && !isMockProviderReq && !isExpectedHfProbe) {
+        // The narrow layout has its own poster, fetched when the window is resized across the breakpoint
+        const isPoster = req.method() === "GET" && /\/assets\/poster-[\w-]+\.webp$/.test(url);
+        if (!isLocalLazyAsset && !isPoster && !isMockProviderReq && !isExpectedHfProbe) {
           postLoadRequests.push(`${req.method()} ${url}`);
         }
       }
@@ -395,8 +362,13 @@ async function main() {
       throw new Error(`Above-the-fold layout overflow at 1280x800: h1Top=${initialCheck.h1Top}, ctaBottom=${initialCheck.ctaBottom}`);
     }
     await assertNoHorizontalOverflow(page, "1280x800 pristine load");
-    await page.screenshot({ path: path.join(ASSETS_DIR, "studio-intake.png"), fullPage: false });
     console.log(`  [OK] Pristine initial load verified at 1280x800 (H1 single selectable, CTA bottom=${initialCheck.ctaBottom}px)`);
+
+    // Three.js and the pool load in idle time after first paint; without a real GPU nothing is loaded at all
+    const hasPool = await page.waitForSelector(".pool canvas[data-ready]", { timeout: process.env.VERIFY_NO_GPU ? 1500 : 12000 }).then(() => true, () => false);
+    if (!hasPool && !process.env.VERIFY_NO_GPU) throw new Error("Pool did not start (set VERIFY_NO_GPU=1 on machines without a GPU)");
+    await page.waitForTimeout(900);
+    await page.screenshot({ path: path.join(ASSETS_DIR, "studio-intake.png"), fullPage: false });
 
     // Enable strict post-load network guard
     postLoadNetworkGuard = true;
@@ -640,24 +612,48 @@ async function main() {
     await page.click("button:has-text('Edit inputs')");
     await page.click("button:has-text('Try an example')");
     await page.click("nav button:has-text('Analysis')");
-    await page.waitForSelector("text=Stylometric Analysis");
+    await page.waitForSelector("main.report h1");
 
     const expectedProfile = buildProfile(SYNTHETIC_TWO_DOC_DEMO.documents, { includeText: true });
     const expectedAudit = auditDraft(SYNTHETIC_TWO_DOC_DEMO.driftedDraft, expectedProfile);
-    await page.waitForSelector(".heatmap-box .sent-btn");
-    const alignText = await page.locator("text=Alignment Index").locator("..").textContent();
-    if (!alignText || !alignText.includes(String(expectedAudit.alignmentIndex))) {
-      throw new Error(`Node/Chromium parity mismatch: expected ${expectedAudit.alignmentIndex}, got "${alignText}"`);
+    const report = await page.evaluate(() => ({
+      verdict: document.querySelector("main.report h1")?.textContent ?? "",
+      findings: [...document.querySelectorAll(".finding")].map((f) => ({
+        kind: f.getAttribute("data-finding"),
+        drawn: Boolean(f.querySelector("svg[role=img][aria-label]")),
+        sure: f.querySelector(".sure")?.textContent ?? "",
+      })),
+      phraseMarks: document.querySelectorAll("[data-finding=phrases] svg rect").length,
+      sentences: document.querySelectorAll(".marked-draft .sentence").length,
+      index: document.querySelector("[data-testid=alignment-index]")?.textContent,
+      outOf100: /\/\s?100\b/.test(document.querySelector("main.report")?.innerText ?? ""),
+    }));
+    if (!/^Your samples share .+\. The draft .+\.$/.test(report.verdict)) throw new Error(`Verdict is not a plain sentence: "${report.verdict}"`);
+    if (report.findings.length < 3 || report.findings.length > 5 || report.findings.some((f) => !f.drawn || !f.sure)) {
+      throw new Error(`Expected 3 to 5 drawn findings with a certainty note: ${JSON.stringify(report.findings)}`);
+    }
+    if (
+      report.index !== String(expectedAudit.alignmentIndex) ||
+      report.phraseMarks !== expectedAudit.clicheFlags.length ||
+      report.sentences !== expectedAudit.sentences.length ||
+      report.outOf100
+    ) {
+      throw new Error(`Node/Chromium parity mismatch: ${JSON.stringify(report)}`);
     }
     await page.screenshot({ path: path.join(ASSETS_DIR, "studio-analysis-desktop.png"), fullPage: false });
-    console.log(`  [OK] Analysis view Node vs Chromium parity verified (Alignment = ${expectedAudit.alignmentIndex}/100)`);
+    await page.locator(".finding").nth(1).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: path.join(ASSETS_DIR, "studio-analysis-findings.png"), fullPage: false });
+    await page.click(".marked-draft .sentence >> nth=0");
+    await page.waitForSelector(".margin-note");
+    console.log(`  [OK] Analysis report verified, Node and Chromium agree (index ${expectedAudit.alignmentIndex}): "${report.verdict}"`);
 
-    // Quality Gate tab inside Analysis
-    await page.click("#analysis-tab-workflow");
-    await page.click("button:has-text('Test Substance-Drop Rejection')");
-    await page.waitForSelector("text=REJECT-SUBSTANCE-LOSS");
-    await page.click("button:has-text('Load Faithful Revision')");
-    await page.waitForSelector("text=Verdict: ACCEPT");
+    // Revision check inside Analysis
+    await page.click("[data-tool=revision] > summary");
+    await page.click("button:has-text('Try one that drops facts')");
+    await page.waitForSelector("text=Reject: facts are missing.");
+    await page.click("button:has-text('Try a faithful revision')");
+    await page.waitForSelector(".banner strong:has-text('Accept.')");
+    await page.click("[data-tool=export] > summary");
 
     // Source-safe profile download
     const [download] = await Promise.all([
@@ -685,17 +681,41 @@ async function main() {
     await context.setOffline(false);
     console.log("  [OK] Studio works 100% offline");
 
-    // 8. Water grid toggle ("Hide grid") + prefers-reduced-motion
-    await page.click("button:has-text('Hide grid')");
-    const canvasCountDisabled = await page.locator("canvas.water-grid-canvas").count();
-    if (canvasCountDisabled !== 0) {
-      throw new Error("Expected water grid canvas to unmount when Hide grid is toggled");
+    // 8. The pool looks after itself
+    const decorControls = await page.evaluate(
+      () => [...document.querySelectorAll("button, input, select, a")].filter((el) => /grid|water|pool|motion|effect|3d|background/i.test(`${el.textContent} ${el.getAttribute("aria-label") ?? ""} ${el.title ?? ""}`)).length
+    );
+    if (decorControls) throw new Error("Found a control for decoration");
+    if (hasPool) {
+      // A fresh page, so that slow frames earlier in this run cannot have tripped the watchdog
+      const pool = await context.newPage();
+      await pool.goto(baseUrl);
+      await pool.waitForSelector(".pool canvas[data-ready]", { timeout: 20000 });
+      const state = () => pool.locator(".pool canvas").getAttribute("data-state");
+      const expectState = async (want, why) => {
+        await pool.waitForFunction((w) => document.querySelector(".pool canvas")?.dataset.state === w, want, { timeout: 8000 }).catch(async () => {
+          throw new Error(`Pool should be "${want}" ${why}, is "${await state()}"${(await state()) === "still" ? " (watchdog: is this machine busy?)" : ""}`);
+        });
+      };
+      await pool.locator("body").click({ position: { x: 1150, y: 500 } });
+      if (await pool.evaluate(() => document.elementFromPoint(1150, 500)?.closest(".pool"))) throw new Error("Pool receives pointer events");
+      await expectState("moving", "while the pointer is in use");
+      await pool.focus("#draft-editor");
+      await expectState("resting", "two seconds into a focused field");
+      await pool.mouse.move(1100, 420);
+      await expectState("moving", "when the pointer moves again");
+      await pool.keyboard.press("e");
+      if ((await state()) !== "resting") throw new Error("The first key must stop the water");
+      await pool.waitForTimeout(1600);
+      await pool.mouse.move(1000, 480);
+      await expectState("moving", "when the pointer moves after writing");
+      await pool.emulateMedia({ reducedMotion: "reduce" });
+      await expectState("still", "under prefers-reduced-motion");
+      await pool.emulateMedia({ reducedMotion: "no-preference" });
+      await expectState("moving", "when motion is allowed again");
+      await pool.close();
     }
-    await page.click("button:has-text('Show grid')");
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.waitForTimeout(150);
-    await page.emulateMedia({ reducedMotion: "no-preference" });
-    console.log("  [OK] Water grid toggle and prefers-reduced-motion verified");
+    console.log(`  [OK] No decoration controls; pool ${hasPool ? "moves, rests and stands still by itself" : "falls back to its poster without a GPU"}`);
 
     // 9. Mobile 390x844 reflow + screenshot
     await page.setViewportSize({ width: 390, height: 844 });
@@ -722,8 +742,7 @@ async function main() {
     console.log("  [OK] Zero console errors, zero 404s, zero external requests, zero typing-triggered fetches");
 
     // 12. Render 1280x640 Social Preview PNG
-    const benchResults = JSON.parse(fs.readFileSync(path.join(ROOT, "bench/results.json"), "utf8"));
-    await generateSocialPreview(browser, benchResults);
+    await generateSocialPreview(browser, baseUrl);
     console.log(`  [OK] Rendered 1280x640 social preview -> ${path.join(ASSETS_DIR, "social-preview.png")}`);
   } finally {
     await browser.close();
