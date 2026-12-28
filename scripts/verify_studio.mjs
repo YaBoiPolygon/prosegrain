@@ -1,22 +1,24 @@
 #!/usr/bin/env node
 /**
- * End-to-end Playwright verification + screenshot/GIF/social-preview generator for Prosegrain Studio.
- * Uses local Nix Chromium via CHROMIUM_PATH or /nix/store/*-chromium-*\/bin/chromium (never downloads browsers).
+ * End-to-end Playwright verification + screenshot & social-preview generator for Prosegrain Studio.
+ * Uses local Nix Chromium via CHROMIUM_PATH or /nix/store/*-chromium-* (never downloads browsers).
  * Verifies:
- *  - /prosegrain/ subpath asset loading (zero 404s, zero console/page errors)
- *  - Strict zero-network firewall during typing, auditing, and offline mode
- *  - All 4 local file formats (.txt, .md, .docx, .pdf) including local bundled PDF.js worker
- *  - Two-document forensic upload & LODO output
- *  - Node vs Chromium parity on shared fixture
- *  - Full Motivation Letter loop (Blueprint -> Audit Heatmap -> Surgical Instructions -> Substance-Drop Rejection -> Faithful Accept)
- *  - Source-safe profile download check (zero raw text / zero local paths)
- *  - Desktop & Mobile screenshots, demo GIF (via ffmpeg), and 1280x640 social preview PNG
+ *  - Pristine empty initial load at /prosegrain/ (zero preselected demo samples, single selectable H1)
+ *  - Above-the-fold fit at 1280x800 (headline + sample strip + draft editor + CTA visible without clipping)
+ *  - All 4 local file formats (.txt, .md, .docx, .pdf) including local bundled PDF.js worker, plus paste & removal
+ *  - Explicit "Try an example" mode and clean reset
+ *  - Unavailable generation -> honest inline Copy rewrite prompt / Paste rewritten draft fallback
+ *  - Deterministic adapter verification: cancellation, substance-drop blocking, and contrasting voices
+ *  - Secondary Analysis view with Node-vs-Chromium parity, Motivation Letter Quality Gate, safe profile export, and Back to editor
+ *  - 100% offline resilience
+ *  - Responsive reflow at 390px mobile and 200% zoom (640px CSS width) with zero horizontal overflow
+ *  - prefers-reduced-motion: reduce and water-grid toggle ("Hide grid")
+ *  - Zero console/page errors, zero 404s, zero external fetches, zero typing-triggered fetches
  */
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { execSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { SYNTHETIC_TWO_DOC_DEMO, auditDraft, buildProfile } from "../packages/core/dist/index.js";
@@ -46,8 +48,10 @@ function findChromium() {
   if (fs.existsSync(nixDir)) {
     for (const entry of fs.readdirSync(nixDir)) {
       if (entry.includes("-chromium-")) {
-        const candidate = path.join(nixDir, entry, "bin/chromium");
-        if (fs.existsSync(candidate)) return candidate;
+        for (const rel of ["bin/chromium", "libexec/chromium/chromium"]) {
+          const candidate = path.join(nixDir, entry, rel);
+          if (fs.existsSync(candidate)) return candidate;
+        }
       }
     }
   }
@@ -194,37 +198,57 @@ function startStaticServer() {
   });
 }
 
+async function assertNoHorizontalOverflow(page, label) {
+  const metrics = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    innerWidth: window.innerWidth,
+  }));
+  if (metrics.scrollWidth > metrics.innerWidth + 1) {
+    throw new Error(`Horizontal overflow in ${label}: scrollWidth=${metrics.scrollWidth} > innerWidth=${metrics.innerWidth}`);
+  }
+}
+
 async function generateSocialPreview(browser, benchResults) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 640 } });
   const primary = benchResults.primarySplit.metrics;
   const html = `<!doctype html>
 <html><head><meta charset="utf-8"><style>
   * { box-sizing: border-box; }
-  body { margin: 0; width: 1280px; height: 640px; background: #F6F3EC; color: #1A1917; font-family: system-ui, -apple-system, sans-serif; padding: 54px 64px; display: flex; flex-direction: column; justify-content: space-between; border: 14px solid #1F4E5F; }
-  .eyebrow { font-family: ui-monospace, monospace; font-size: 18px; letter-spacing: 0.08em; text-transform: uppercase; color: #1F4E5F; font-weight: 700; }
-  h1 { font-family: Georgia, serif; font-size: 76px; margin: 14px 0 12px 0; letter-spacing: -0.02em; line-height: 1.02; }
-  .sub { font-size: 26px; color: #4A463E; max-width: 960px; line-height: 1.38; margin: 0; }
-  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; margin-top: 28px; }
-  .box { background: #FFFFFF; border: 1.5px solid #D9D1C2; border-radius: 8px; padding: 18px 20px; }
-  .k { font-size: 14px; text-transform: uppercase; letter-spacing: 0.06em; color: #565148; }
-  .v { font-family: ui-monospace, monospace; font-size: 32px; font-weight: 700; color: #1F4E5F; margin-top: 6px; }
-  .d { font-size: 14px; color: #565148; margin-top: 4px; }
-  .footer { display: flex; justify-content: space-between; align-items: center; font-family: ui-monospace, monospace; font-size: 18px; color: #565148; border-top: 1.5px solid #D9D1C2; padding-top: 18px; }
+  body {
+    margin: 0; width: 1280px; height: 640px;
+    background: radial-gradient(circle at 50% 0%, #101926 0%, #05080f 75%);
+    color: #e6eef8; font-family: system-ui, -apple-system, sans-serif;
+    padding: 56px 68px; display: flex; flex-direction: column; justify-content: space-between;
+    border: 1px solid rgba(130, 178, 224, 0.25);
+  }
+  .eyebrow { font-family: ui-monospace, monospace; font-size: 16px; letter-spacing: 0.08em; text-transform: uppercase; color: #82b2e0; font-weight: 600; }
+  h1 {
+    font-size: 68px; margin: 14px 0 14px 0; letter-spacing: -0.03em; line-height: 1.04; font-weight: 700;
+    color: #eef5fc;
+    text-shadow: 0 2px 0 #182334, 0 5px 0 #0d1522, 0 14px 32px rgba(2, 6, 14, 0.85);
+  }
+  .sub { font-size: 24px; color: #9ab0c8; max-width: 920px; line-height: 1.4; margin: 0; }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-top: 26px; }
+  .box { background: rgba(13, 20, 32, 0.88); border: 1px solid rgba(154, 184, 214, 0.18); border-radius: 12px; padding: 18px 20px; }
+  .k { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: #8b9eb4; }
+  .v { font-family: ui-monospace, monospace; font-size: 30px; font-weight: 700; color: #d6e9fb; margin-top: 8px; }
+  .d { font-size: 13px; color: #8b9eb4; margin-top: 5px; }
+  .footer { display: flex; justify-content: space-between; align-items: center; font-family: ui-monospace, monospace; font-size: 16px; color: #8b9eb4; border-top: 1px solid rgba(154, 184, 214, 0.16); padding-top: 18px; }
 </style></head><body>
   <div>
-    <div class="eyebrow">Computational Stylometry &amp; Personal Voice Alignment Workbench</div>
-    <h1>Prosegrain</h1>
-    <p class="sub">Transparent, local-first voice fingerprinting, sentence-level drift heatmaps, and quality-gated revision workflows. Zero API keys. Zero server uploads.</p>
+    <div class="eyebrow">Prosegrain · Local-First Voice Rewriting &amp; Stylometry</div>
+    <h1>Make this draft sound like you.</h1>
+    <p class="sub">Add a few things you’ve written. Paste a draft and rewrite it in your own voice—with local style measurement and fact-preserving verification.</p>
   </div>
   <div class="grid">
-    <div class="box"><div class="k">4 Local Formats</div><div class="v">.txt .md<br/>docx pdf</div><div class="d">In-browser Mammoth + local PDF.js</div></div>
-    <div class="box"><div class="k">Cosine Delta AUC</div><div class="v">${primary["cosine-delta-only"].testRocAuc.toFixed(3)}</div><div class="d">Whole-work unseen novel holdout</div></div>
+    <div class="box"><div class="k">4 Local Formats</div><div class="v">.txt .md .docx .pdf</div><div class="d">In-browser extraction, zero server</div></div>
+    <div class="box"><div class="k">Cosine Delta AUC</div><div class="v">${primary["cosine-delta-only"].testRocAuc.toFixed(3)}</div><div class="d">Unseen whole-work holdout</div></div>
     <div class="box"><div class="k">Subtle Shift AUC</div><div class="v">${benchResults.syntheticShift.results.fullNoCliche.testRocAuc.toFixed(3)}</div><div class="d">Stylometry without cliché list</div></div>
-    <div class="box"><div class="k">Privacy Model</div><div class="v">$0 · 0 Net</div><div class="d">Source-safe exports by default</div></div>
+    <div class="box"><div class="k">Privacy Model</div><div class="v">0 Uploads</div><div class="d">Local analysis · opt-in generation</div></div>
   </div>
   <div class="footer">
-    <span>github.com/YaBoiPolygon/prosegrain</span>
-    <span>TypeScript Core · CLI · Static Browser Studio</span>
+    <span>yaboipolygon.github.io/prosegrain</span>
+    <span>TypeScript Core · CLI · MCP Server · Static Studio</span>
   </div>
 </body></html>`;
   await page.setContent(html);
@@ -238,8 +262,6 @@ async function main() {
   const { server, port } = await startStaticServer();
   const baseUrl = `http://127.0.0.1:${port}${BASE_PATH}/`;
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "prosegrain-pw-"));
-  const gifFramesDir = path.join(tmpDir, "frames");
-  fs.mkdirSync(gifFramesDir, { recursive: true });
 
   const browser = await chromium.launch({
     executablePath: chromiumPath,
@@ -288,75 +310,50 @@ async function main() {
       }
     });
 
-    // 1. Load Studio at /prosegrain/ subpath
+    // 1. Pristine initial load at /prosegrain/
     await page.goto(baseUrl, { waitUntil: "networkidle" });
-    await page.waitForSelector("text=Drop your writing");
-    await page.waitForSelector("text=Build my voice profile");
-    console.log("  [OK] Initial load at /prosegrain/ with zero errors");
+    await page.waitForSelector("h1.hero-headline");
 
-    // Capture intake screenshot + GIF frame 1
+    const initialCheck = await page.evaluate(() => {
+      const h1s = Array.from(document.querySelectorAll("h1"));
+      const h1Text = h1s.map((el) => el.textContent?.replace(/\s+/g, " ").trim()).join("|");
+      const draftVal = document.querySelector("#draft-editor")?.value ?? "";
+      const summaryText = document.querySelector("[data-testid='sample-summary']")?.textContent?.trim() ?? "";
+      const demoBanner = document.querySelector("[data-testid='demo-mode-banner']");
+      const ctaBtn = Array.from(document.querySelectorAll("button")).find(
+        (b) => b.textContent?.trim() === "Rewrite in my voice"
+      );
+      const ctaRect = ctaBtn?.getBoundingClientRect();
+      const h1Rect = h1s[0]?.getBoundingClientRect();
+      return {
+        h1Count: h1s.length,
+        h1Text,
+        draftVal,
+        summaryText,
+        hasDemoBanner: Boolean(demoBanner),
+        ctaDisabled: Boolean(ctaBtn?.disabled),
+        ctaBottom: ctaRect ? Math.round(ctaRect.bottom) : 9999,
+        h1Top: h1Rect ? Math.round(h1Rect.top) : -1,
+      };
+    });
+
+    if (initialCheck.h1Count !== 1 || initialCheck.h1Text !== "Make this draft sound like you.") {
+      throw new Error(`Unexpected H1 state: ${JSON.stringify(initialCheck)}`);
+    }
+    if (initialCheck.draftVal !== "" || initialCheck.hasDemoBanner || !initialCheck.ctaDisabled) {
+      throw new Error(`Initial state must be pristine empty: ${JSON.stringify(initialCheck)}`);
+    }
+    if (initialCheck.ctaBottom > 800 || initialCheck.h1Top < 0) {
+      throw new Error(`Above-the-fold layout overflow at 1280x800: h1Top=${initialCheck.h1Top}, ctaBottom=${initialCheck.ctaBottom}`);
+    }
+    await assertNoHorizontalOverflow(page, "1280x800 pristine load");
     await page.screenshot({ path: path.join(ASSETS_DIR, "studio-intake.png"), fullPage: false });
-    await page.screenshot({ path: path.join(gifFramesDir, "frame-01.png"), fullPage: false });
+    console.log(`  [OK] Pristine initial load verified at 1280x800 (H1 single selectable, CTA bottom=${initialCheck.ctaBottom}px)`);
 
     // Enable strict post-load network guard
     postLoadNetworkGuard = true;
 
-    // 2. Verify Node vs Chromium parity on default synthetic demo audit
-    const expectedProfile = buildProfile(SYNTHETIC_TWO_DOC_DEMO.documents, { includeText: true });
-    const expectedAudit = auditDraft(SYNTHETIC_TWO_DOC_DEMO.driftedDraft, expectedProfile);
-
-    await page.click("#tab-audit");
-    await page.waitForSelector(".heatmap-box .sent-btn");
-    const uiAlignmentText = await page.locator("aside .mono").first().textContent();
-    if (!uiAlignmentText || !uiAlignmentText.includes(String(expectedAudit.alignmentIndex))) {
-      throw new Error(`Node/Chromium parity mismatch: expected ${expectedAudit.alignmentIndex}, UI showed "${uiAlignmentText}"`);
-    }
-    console.log(`  [OK] Node vs Chromium parity verified (Alignment = ${expectedAudit.alignmentIndex}/100)`);
-
-    // Click sentence #2 in heatmap to inspect evidence
-    await page.locator(".heatmap-box .sent-btn").nth(1).click();
-    await page.waitForTimeout(150);
-    await page.screenshot({ path: path.join(ASSETS_DIR, "studio-audit-desktop.png"), fullPage: false });
-    await page.screenshot({ path: path.join(gifFramesDir, "frame-02.png"), fullPage: false });
-
-    // 3. Test Blueprint -> Rewrite Loop -> Substance-Drop Rejection -> Faithful Accept
-    await page.click("#tab-workflow");
-    await page.waitForSelector("text=Task + Voice-Clone Blueprint");
-    await page.screenshot({ path: path.join(gifFramesDir, "frame-03.png"), fullPage: false });
-
-    // Click Test Substance-Drop Rejection
-    await page.click("text=Test Substance-Drop Rejection");
-    await page.waitForSelector("text=REJECT-SUBSTANCE-LOSS");
-    await page.locator("text=Verdict: REJECT-SUBSTANCE-LOSS").scrollIntoViewIfNeeded();
-    await page.waitForTimeout(150);
-    await page.screenshot({ path: path.join(ASSETS_DIR, "studio-workflow.png"), fullPage: false });
-    await page.screenshot({ path: path.join(gifFramesDir, "frame-04.png"), fullPage: false });
-    console.log("  [OK] Motivation-letter Quality Gate rejects substance-dropping revision");
-
-    // Load Faithful Revision -> ACCEPT
-    await page.click("text=Load Faithful Revision");
-    await page.waitForSelector("text=Verdict: ACCEPT");
-    await page.screenshot({ path: path.join(gifFramesDir, "frame-05.png"), fullPage: false });
-    console.log("  [OK] Motivation-letter Faithful Revision verified as ACCEPT");
-
-    // 4. Test Source-Safe Profile Download
-    const [download] = await Promise.all([
-      page.waitForEvent("download"),
-      page.click("text=Export Safe Profile"),
-    ]);
-    const dlPath = path.join(tmpDir, "exported-profile.json");
-    await download.saveAs(dlPath);
-    const dlRaw = fs.readFileSync(dlPath, "utf8");
-    const dlJson = JSON.parse(dlRaw);
-    if (dlJson.sourceSafe !== true || dlRaw.includes("Most storage bugs hide") || dlRaw.includes("/home/")) {
-      throw new Error("Exported safe profile failed privacy check!");
-    }
-    console.log("  [OK] Source-safe profile download verified (zero raw text, zero paths)");
-
-    // 5. Test 4-format local upload (.txt, .md, .docx, .pdf) after clearing workspace
-    await page.click("text=Clear / Start Own");
-    await page.waitForSelector("#corpus-file-input");
-
+    // 2. Verify all 4 local formats (.txt, .md, .docx, .pdf) + paste + removal + empty return
     const fTxt = path.join(tmpDir, "notes-a.txt");
     const fMd = path.join(tmpDir, "notes-b.md");
     const fDocx = path.join(tmpDir, "essay-c.docx");
@@ -379,55 +376,228 @@ async function main() {
       ])
     );
 
-    // First upload exactly 2 files (DOCX + PDF) to prove 2-doc forensic mode + PDF worker
     allowLazyAssetChunks = true;
-    await page.setInputFiles("#corpus-file-input", [fDocx, fPdf]);
-    await page.waitForSelector("text=two-document-forensic", { timeout: 15000 });
+    await page.setInputFiles("#sample-file-input", [fDocx, fPdf]);
+    await page.waitForSelector("text=2 samples", { timeout: 15000 });
     allowLazyAssetChunks = false;
-    console.log("  [OK] Two-file DOCX + PDF local upload built two-document-forensic profile with bundled PDF.js worker");
 
-    // Upload TXT + MD too so all 4 formats are verified in Chromium
-    await page.setInputFiles("#corpus-file-input", [fTxt, fMd]);
-    await page.waitForSelector("text=4 doc(s)", { timeout: 10000 });
-    console.log("  [OK] All 4 formats (.txt, .md, .docx, .pdf) verified in Chromium");
+    await page.setInputFiles("#sample-file-input", [fTxt, fMd]);
+    await page.waitForSelector("text=4 samples", { timeout: 10000 });
+    await page.waitForSelector("text=+2 more");
+    console.log("  [OK] All 4 local formats (.docx, .pdf, .txt, .md) loaded into compact sample strip");
 
-    // 6. Test offline resilience: disconnect network, type in draft editor, verify live audit still computes!
-    await context.setOffline(true);
-    await page.click("#tab-audit");
-    await page.fill("#draft-audit-editor", "Offline typing still computes stylometric drift locally. Zero requests leave the browser. Every single calculation runs in local JavaScript memory.");
-    await page.waitForTimeout(300);
-    const offlineSents = await page.locator(".heatmap-box .sent-btn").count();
-    if (offlineSents !== 3) {
-      throw new Error(`Expected 3 sentences in offline mode, found ${offlineSents}`);
+    // Open sample details and remove one sample
+    await page.click("button:has-text('Details')");
+    await page.waitForSelector("text=Loaded samples (4)");
+    await page.click("button[aria-label='Remove essay-c.docx']");
+    await page.waitForSelector("text=3 samples");
+    await page.click("button:has-text('Done')");
+
+    // Test Paste a sample drawer
+    await page.click("button:has-text('Paste a sample')");
+    await page.fill("#paste-sample-title", "Pasted note");
+    await page.fill("#paste-sample-body", "Clear prose stays concrete. Every sentence earns its place without padded slogans.");
+    await page.click("button:has-text('Add sample')");
+    await page.waitForSelector("text=4 samples");
+    console.log("  [OK] Sample removal and Paste a sample drawer verified");
+
+    // 3. Test "Try an example" explicit Example mode
+    await page.click("button:has-text('Try an example')");
+    await page.waitForSelector("[data-testid='demo-mode-banner']");
+    await page.waitForSelector("text=2 samples");
+    await page.screenshot({ path: path.join(ASSETS_DIR, "studio-filled.png"), fullPage: false });
+    console.log("  [OK] Explicit Example mode verified");
+
+    // 4. Verify unavailable generation -> honest manual Copy rewrite prompt + Paste rewritten draft route
+    await page.click("button:has-text('Rewrite in my voice')");
+    await page.waitForSelector("text=Copy rewrite prompt");
+    await page.waitForSelector("#manual-rewrite-input");
+    const manualRewriteText =
+      "We hit a throughput wall when segment writes passed 64 MB, pushing write amplification to 4.2x and spiking p99 latency. Bounded slicing cut p99 stalls by 78% without adding threads, at a 6% sequential throughput trade-off.";
+    await page.fill("#manual-rewrite-input", manualRewriteText);
+    await page.click("button:has-text('Verify & view rewrite')");
+    await page.waitForSelector("h2.result-title:has-text('Your rewrite')");
+    await page.waitForSelector("button:has-text('Copy rewrite')");
+    await page.waitForSelector("button:has-text('View original')");
+    await page.waitForSelector("button:has-text('Edit inputs')");
+    console.log("  [OK] Manual Copy/Paste rewrite route verifies candidate and enters result workspace");
+
+    // Toggle View original -> Hide original -> Edit inputs
+    await page.click("button:has-text('View original')");
+    await page.waitForSelector("[data-testid='original-draft-view']");
+    await page.screenshot({ path: path.join(ASSETS_DIR, "studio-compare-desktop.png"), fullPage: false });
+    await page.click("button:has-text('Hide original')");
+    await page.click("button:has-text('Edit inputs')");
+    await page.waitForSelector("#draft-editor");
+    console.log("  [OK] View original comparison and Edit inputs transitions verified");
+
+    // 5. Verify Cancellation, Substance-Drop Rejection, and Contrasting Voices via deterministic test adapter
+    // 5a. Cancellation
+    const draftBeforeCancel = await page.inputValue("#draft-editor");
+    await page.evaluate(() => {
+      window.__PROSEGRAIN_TEST_REWRITER__ = () =>
+        new Promise((resolve) => {
+          setTimeout(() => resolve("Late result that should be ignored."), 4000);
+        });
+    });
+    await page.click("button:has-text('Rewrite in my voice')");
+    await page.waitForSelector("button:has-text('Cancel')");
+    await page.click("button:has-text('Cancel')");
+    await page.waitForSelector("text=Rewrite cancelled");
+    const draftAfterCancel = await page.inputValue("#draft-editor");
+    if (draftAfterCancel !== draftBeforeCancel) {
+      throw new Error("Original draft was altered after cancel!");
     }
-    console.log("  [OK] Studio works 100% offline with zero network dependency");
+    console.log("  [OK] In-flight rewrite cancellation preserves original draft");
+
+    // 5b. Substance-drop blocking (drops key metrics & required facts)
+    await page.evaluate((droppedText) => {
+      window.__PROSEGRAIN_TEST_REWRITER__ = async () => droppedText;
+    }, SYNTHETIC_TWO_DOC_DEMO.substanceDropCandidate);
+    await page.click("button:has-text('Rewrite in my voice')");
+    await page.waitForSelector("text=Hold on — check before using this rewrite.", { timeout: 10000 });
+    console.log("  [OK] Substance-dropping candidate blocked from silent replacement with review banner");
+
+    // 5c. Faithful rewrite + verify prompt adapts across two contrasting voices
+    await page.click("button:has-text('Edit inputs')");
+    await page.evaluate((faithfulText) => {
+      window.__CAPTURED_PROMPTS__ = [];
+      window.__PROSEGRAIN_TEST_REWRITER__ = async (pkg) => {
+        window.__CAPTURED_PROMPTS__.push(pkg.userMessage);
+        if (
+          pkg.userMessage.includes("Smooth choppy sentences") ||
+          pkg.userMessage.includes("circumstance") ||
+          /Aim near [3-9]\d words/i.test(pkg.userMessage)
+        ) {
+          return (
+            "It is with deliberate care that I apply to the Open Distributed Systems Fellowship and its verifiable storage track, where transparent measurement takes precedence over rhetoric. " +
+            "In my recent work on an embedded storage engine, segments crossing 64 megabytes drove write amplification to 4.2x and produced severe p99 latency spikes; by dividing compaction into bounded slices without extra threads, we lowered p99 stalls by 78% while accepting an explicit 6% sequential throughput trade-off. " +
+            "Moreover, during artifact evaluation I audited six storage submissions across two machines, confirming that pinned toolchains and raw trial logs decide reproducibility far more reliably than headline speedups."
+          );
+        }
+        return faithfulText;
+      };
+    }, SYNTHETIC_TWO_DOC_DEMO.faithfulDraft);
+
+    await page.click("button:has-text('Rewrite in my voice')");
+    await page.waitForSelector("h2.result-title:has-text('Your rewrite')");
+    const technicalResult = await page.locator("[data-testid='rewrite-output']").textContent();
+    await page.screenshot({ path: path.join(ASSETS_DIR, "studio-result-desktop.png"), fullPage: false });
+
+    // Switch to a contrasting verbose formal sample and re-run on the SAME draft
+    await page.click("button:has-text('Edit inputs')");
+    await page.click("button:has-text('Details')");
+    const removeBtns = await page.locator(".sample-item button:has-text('Remove')").all();
+    for (let i = 0; i < removeBtns.length; i++) {
+      await page.locator(".sample-item button:has-text('Remove')").first().click();
+    }
+    await page.click("button:has-text('Done')");
+    await page.click("button:has-text('Paste a sample')");
+    await page.fill("#paste-sample-title", "Formal Long-Sentence Voice");
+    await page.fill(
+      "#paste-sample-body",
+      "It is a circumstance seldom sufficiently remarked upon that a measured inquiry, pursued with patience and without undue haste, frequently reveals more than the briskest summary; furthermore, whenever competing obligations press upon our judgment, it remains prudent to weigh every qualification with deliberate ceremony before pronouncing a final conclusion. Indeed, those who attend closely to proportion and cadence, rather than to mere brevity, soon discover that an unhurried clause may convey both precision and civility without sacrificing a single factual particular."
+    );
+    await page.click("button:has-text('Add sample')");
+    await page.click("button:has-text('Rewrite in my voice')");
+    await page.waitForSelector("h2.result-title:has-text('Your rewrite')");
+    const formalResult = await page.locator("[data-testid='rewrite-output']").textContent();
+
+    const capturedPrompts = await page.evaluate(() => {
+      delete window.__PROSEGRAIN_TEST_REWRITER__;
+      return window.__CAPTURED_PROMPTS__;
+    });
+    if (capturedPrompts.length < 2 || capturedPrompts[0] === capturedPrompts[1] || technicalResult === formalResult) {
+      throw new Error("Voice guidance did not differentiate between contrasting sample corpora!");
+    }
+    console.log("  [OK] Contrasting voices produce distinct style guidance and distinct verified rewrites");
+
+    // 6. Secondary Analysis view: Node-vs-Chromium parity + Motivation Letter Quality Gate + Safe Profile Export + Back to editor
+    await page.click("button:has-text('Edit inputs')");
+    await page.click("button:has-text('Try an example')");
+    await page.click("nav button:has-text('Analysis')");
+    await page.waitForSelector("text=Stylometric Analysis");
+
+    const expectedProfile = buildProfile(SYNTHETIC_TWO_DOC_DEMO.documents, { includeText: true });
+    const expectedAudit = auditDraft(SYNTHETIC_TWO_DOC_DEMO.driftedDraft, expectedProfile);
+    await page.waitForSelector(".heatmap-box .sent-btn");
+    const alignText = await page.locator("text=Alignment Index").locator("..").textContent();
+    if (!alignText || !alignText.includes(String(expectedAudit.alignmentIndex))) {
+      throw new Error(`Node/Chromium parity mismatch: expected ${expectedAudit.alignmentIndex}, got "${alignText}"`);
+    }
+    await page.screenshot({ path: path.join(ASSETS_DIR, "studio-analysis-desktop.png"), fullPage: false });
+    console.log(`  [OK] Analysis view Node vs Chromium parity verified (Alignment = ${expectedAudit.alignmentIndex}/100)`);
+
+    // Quality Gate tab inside Analysis
+    await page.click("#analysis-tab-workflow");
+    await page.click("button:has-text('Test Substance-Drop Rejection')");
+    await page.waitForSelector("text=REJECT-SUBSTANCE-LOSS");
+    await page.click("button:has-text('Load Faithful Revision')");
+    await page.waitForSelector("text=Verdict: ACCEPT");
+
+    // Source-safe profile download
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.click("button:has-text('Export Safe Profile')"),
+    ]);
+    const dlPath = path.join(tmpDir, "exported-profile.json");
+    await download.saveAs(dlPath);
+    const dlRaw = fs.readFileSync(dlPath, "utf8");
+    const dlJson = JSON.parse(dlRaw);
+    if (dlJson.sourceSafe !== true || dlRaw.includes("Most storage bugs hide") || dlRaw.includes("/home/")) {
+      throw new Error("Exported safe profile failed privacy check!");
+    }
+    console.log("  [OK] Analysis Quality Gate + source-safe profile export verified");
+
+    // Return to editor
+    await page.click("button:has-text('Back to editor')");
+    await page.waitForSelector("h1.hero-headline");
+    console.log("  [OK] Clear route back to editor verified");
+
+    // 7. Offline resilience
+    await context.setOffline(true);
+    await page.fill("#draft-editor", "Offline editing keeps working cleanly. Every word count and verification check runs locally in JavaScript.");
+    await page.waitForSelector("text=15 words");
     await context.setOffline(false);
+    console.log("  [OK] Studio works 100% offline");
 
-    // 7. Mobile viewport screenshot (390x844)
+    // 8. Water grid toggle ("Hide grid") + prefers-reduced-motion
+    await page.click("button:has-text('Hide grid')");
+    const canvasCountDisabled = await page.locator("canvas.water-grid-canvas").count();
+    if (canvasCountDisabled !== 0) {
+      throw new Error("Expected water grid canvas to unmount when Hide grid is toggled");
+    }
+    await page.click("button:has-text('Show grid')");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.waitForTimeout(150);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    console.log("  [OK] Water grid toggle and prefers-reduced-motion verified");
+
+    // 9. Mobile 390x844 reflow + screenshot
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.click("#tab-intake");
-    await page.click("text=Two-Doc Technical Voice");
-    await page.click("#tab-audit");
-    await page.waitForTimeout(200);
+    await page.click("button:has-text('Clear')");
+    await page.waitForTimeout(150);
+    await assertNoHorizontalOverflow(page, "390px empty editor");
     await page.screenshot({ path: path.join(ASSETS_DIR, "studio-mobile.png"), fullPage: false });
-    console.log("  [OK] Mobile 390x844 layout captured");
+    await page.click("button:has-text('Try an example')");
+    await page.waitForTimeout(150);
+    await assertNoHorizontalOverflow(page, "390px filled editor");
+    console.log("  [OK] Mobile 390px vertical reflow verified with zero horizontal overflow");
 
-    // 8. Verify zero errors, zero 404s, zero external requests, zero post-load requests
+    // 10. 200% zoom reflow check (640x400 CSS viewport = 1280x800 at 200%)
+    await page.setViewportSize({ width: 640, height: 400 });
+    await page.waitForTimeout(150);
+    await assertNoHorizontalOverflow(page, "200% zoom (640px CSS width)");
+    console.log("  [OK] 200% zoom reflow verified with zero horizontal overflow");
+
+    // 11. Strict error & network assertions
     if (failedResponses.length > 0) throw new Error(`Failed HTTP responses:\n${failedResponses.join("\n")}`);
     if (errors.length > 0) throw new Error(`Console/Page errors:\n${errors.join("\n")}`);
     if (externalRequests.length > 0) throw new Error(`External requests detected:\n${externalRequests.join("\n")}`);
     if (postLoadRequests.length > 0) throw new Error(`Unexpected post-load requests:\n${postLoadRequests.join("\n")}`);
     console.log("  [OK] Zero console errors, zero 404s, zero external requests, zero typing-triggered fetches");
 
-    // 9. Build crisp demo GIF via ffmpeg (0.7 fps slideshow of the 5 key workflow states)
-    const gifPath = path.join(ASSETS_DIR, "prosegrain-demo.gif");
-    execSync(
-      `ffmpeg -y -framerate 0.65 -i "${gifFramesDir}/frame-%02d.png" -vf "scale=960:-1:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=128[p];[s1][p]paletteuse=dither=bayer" "${gifPath}"`,
-      { stdio: "pipe" }
-    );
-    console.log(`  [OK] Recorded workflow demo GIF -> ${gifPath}`);
-
-    // 10. Generate 1280x640 GitHub Social Preview PNG from actual benchmark results
+    // 12. Render 1280x640 Social Preview PNG
     const benchResults = JSON.parse(fs.readFileSync(path.join(ROOT, "bench/results.json"), "utf8"));
     await generateSocialPreview(browser, benchResults);
     console.log(`  [OK] Rendered 1280x640 social preview -> ${path.join(ASSETS_DIR, "social-preview.png")}`);

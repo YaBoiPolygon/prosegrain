@@ -1,24 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  DEMO_PRESETS,
-  PROSEGRAIN_VERSION,
   SYNTHETIC_TWO_DOC_DEMO,
-  auditDraft,
-  buildBlueprint,
   buildProfile,
-  buildRefinementPlan,
-  compareRevisions,
-  diffEdits,
-  exportVoiceSpec,
-  matchParagraphs,
-  toSourceSafeProfile,
-  updateFeedbackProfile,
-  validateProfile,
+  buildRewritePrompt,
+  segmentDocument,
+  verifyRewriteCandidate,
   type DemoPreset,
   type DocumentInput,
-  type FactRequirement,
-  type FeedbackProfile,
-  type GoalType,
+  type RewriteVerificationResult,
   type TaskBrief,
   type VoiceProfile,
 } from "@prosegrain/core";
@@ -28,161 +17,167 @@ import {
   type RejectedDocument,
 } from "@prosegrain/core/extract";
 import { LOCAL_PDF_WORKER_SRC } from "./pdfWorker";
-import { CadenceOverlayChart, FeatureZChart } from "./components/Charts";
+import { WaterGridCanvas } from "./components/WaterGridCanvas";
+import { AnalysisView } from "./components/AnalysisView";
+import {
+  callOpenAiCompatibleProvider,
+  detectBrowserInferenceCapabilities,
+  runBoundedRewrite,
+  type BrowserInferenceCapability,
+  type ProviderConfig,
+  type RewriteProgress,
+} from "./lib/rewriteService";
 
-type TabId = "intake" | "audit" | "workflow" | "export";
+type PageView = "editor" | "analysis";
+type WorkspaceMode = "input" | "result";
+type AssistTab = "manual" | "provider";
 
-function downloadTextFile(filename: string, content: string, mime = "text/plain;charset=utf-8") {
-  const blob = new Blob([content], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
+const EMPTY_BRIEF: TaskBrief = {
+  title: "Draft rewrite",
+  goalType: "custom",
+  task: "Rewrite the draft in the author's voice while preserving every factual detail.",
+  audience: "Intended reader",
+  intendedEffect: "Clear, natural prose matching the author's habits",
+  format: "Prose draft",
+  targetWordRange: [50, 2500],
+  requiredFacts: [],
+  claimsToAvoid: [],
+  targetRegister: "Match the draft's purpose within the author's observed habits",
+};
 
-function severityBadgeClass(sev: string): string {
-  if (sev === "strong") return "badge badge-danger";
-  if (sev === "moderate") return "badge badge-moderate";
-  if (sev === "mild") return "badge badge-warn";
-  return "badge badge-ok";
+function countWordsQuick(text: string): number {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  return segmentDocument(trimmed, "draft", 0).words.length;
 }
 
 export function App() {
-  const [activeTab, setActiveTab] = useState<TabId>("intake");
-  const [toast, setToast] = useState<string | null>(null);
+  const [pageView, setPageView] = useState<PageView>("editor");
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>("input");
+  const [gridDisabled, setGridDisabled] = useState(false);
 
-  // Corpus intake state (in-memory only; never auto-saved or sent off-device)
-  const [documents, setDocuments] = useState<DocumentInput[]>(SYNTHETIC_TWO_DOC_DEMO.documents);
+  // Pristine start: zero demo samples selected on first load
+  const [isDemoMode, setIsDemoMode] = useState(false);
+  const [documents, setDocuments] = useState<DocumentInput[]>([]);
   const [rejectedFiles, setRejectedFiles] = useState<RejectedDocument[]>([]);
   const [isDragging, setIsDragging] = useState(false);
   const [isExtracting, setIsExtracting] = useState(false);
+  const [showSamplesDrawer, setShowSamplesDrawer] = useState(false);
+  const [showPasteDrawer, setShowPasteDrawer] = useState(false);
   const [pasteTitle, setPasteTitle] = useState("");
   const [pasteBody, setPasteBody] = useState("");
-  const [showPasteBox, setShowPasteBox] = useState(false);
 
-  // Active profile & approved exemplar IDs
-  const [profile, setProfile] = useState<VoiceProfile>(() =>
-    buildProfile(SYNTHETIC_TWO_DOC_DEMO.documents, {
-      label: "Two-Doc Technical Voice (Synthetic Demo)",
-      includeText: true,
-    })
-  );
-  const [approvedExemplarIds, setApprovedExemplarIds] = useState<string[]>([]);
-  const [includeExamplesInExport, setIncludeExamplesInExport] = useState(false);
+  // Optional imported profile override when user imports JSON without raw docs
+  const [importedProfile, setImportedProfile] = useState<VoiceProfile | null>(null);
 
-  // Audit & Heatmap state (debounced draft input for responsive latency)
-  const [draftInput, setDraftInput] = useState<string>(SYNTHETIC_TWO_DOC_DEMO.driftedDraft);
-  const [debouncedDraft, setDebouncedDraft] = useState<string>(SYNTHETIC_TWO_DOC_DEMO.driftedDraft);
-  const [selectedSentenceIdx, setSelectedSentenceIdx] = useState<number>(0);
+  const [draftText, setDraftText] = useState("");
+  const [brief, setBrief] = useState<TaskBrief>(EMPTY_BRIEF);
 
-  // Blueprint & Rewrite Loop state
-  const [brief, setBrief] = useState<TaskBrief>(SYNTHETIC_TWO_DOC_DEMO.brief);
-  const [revisedDraft, setRevisedDraft] = useState<string>(SYNTHETIC_TWO_DOC_DEMO.faithfulDraft);
-  const [humanChecks, setHumanChecks] = useState<Record<string, boolean>>({});
-  const [newFactLabel, setNewFactLabel] = useState("");
-  const [newFactTokens, setNewFactTokens] = useState("");
-  const [newFactCat, setNewFactCat] = useState<FactRequirement["category"]>("accomplishment");
+  // Rewrite result & verification state
+  const [rewrittenText, setRewrittenText] = useState("");
+  const [verification, setVerification] = useState<RewriteVerificationResult | null>(null);
+  const [rewriteEngineLabel, setRewriteEngineLabel] = useState<string>("");
+  const [showOriginalCompare, setShowOriginalCompare] = useState(false);
+  const [mobilePane, setMobilePane] = useState<"rewrite" | "original">("rewrite");
+  const [substanceWarningDismissed, setSubstanceWarningDismissed] = useState(false);
 
-  // Diff & Feedback learning state
-  const [feedbackProfile, setFeedbackProfile] = useState<FeedbackProfile | null>(null);
-  const [applyFeedbackInAudit, setApplyFeedbackInAudit] = useState(true);
-  const [confirmStyleOnly, setConfirmStyleOnly] = useState(false);
+  // Inline rewrite sheet (manual prompt/paste-back + optional BYOK provider)
+  const [showRewriteSheet, setShowRewriteSheet] = useState(false);
+  const [assistTab, setAssistTab] = useState<AssistTab>("manual");
+  const [manualPasteDraft, setManualPasteDraft] = useState("");
+  const [showPromptPreview, setShowPromptPreview] = useState(false);
+
+  // Optional BYOK provider state (in-memory only — NEVER persisted)
+  const [providerConfig, setProviderConfig] = useState<ProviderConfig>({
+    endpointUrl: "",
+    model: "",
+    apiKey: "",
+  });
+  const [providerConsent, setProviderConsent] = useState(false);
+  const [showPayloadPreview, setShowPayloadPreview] = useState(false);
+
+  // Capability, loading, cancellation, and live status announcements
+  const [capability, setCapability] = useState<BrowserInferenceCapability | null>(null);
+  const [isRunningRewrite, setIsRunningRewrite] = useState(false);
+  const [progress, setProgress] = useState<RewriteProgress | null>(null);
+  const [rewriteError, setRewriteError] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [liveAnnouncement, setLiveAnnouncement] = useState("");
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const profileImportRef = useRef<HTMLInputElement | null>(null);
+  const resultHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const runIdRef = useRef(0);
+  const lastRunSourceRef = useRef<"provider" | "test" | null>(null);
 
   const notify = (msg: string) => {
-    setToast(msg);
+    setStatusMessage(msg);
+    setLiveAnnouncement(msg);
   };
 
   useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), 3200);
+    if (!statusMessage) return;
+    const t = setTimeout(() => setStatusMessage(null), 3600);
     return () => clearTimeout(t);
-  }, [toast]);
+  }, [statusMessage]);
 
-  // Debounce draft edits slightly while keeping latency measurable
   useEffect(() => {
-    const t = setTimeout(() => setDebouncedDraft(draftInput), 140);
-    return () => clearTimeout(t);
-  }, [draftInput]);
-
-  // Computed Audit report + measured runtime latency
-  const { audit, auditLatencyMs } = useMemo(() => {
-    const t0 = performance.now();
-    const res = auditDraft(debouncedDraft, profile, {
-      feedbackProfile: applyFeedbackInAudit ? feedbackProfile : null,
+    let active = true;
+    void detectBrowserInferenceCapabilities().then((cap) => {
+      if (active) setCapability(cap);
     });
-    const elapsed = Math.max(0.1, Math.round((performance.now() - t0) * 10) / 10);
-    return { audit: res, auditLatencyMs: elapsed };
-  }, [debouncedDraft, profile, feedbackProfile, applyFeedbackInAudit]);
+    return () => {
+      active = false;
+    };
+  }, []);
 
-  // Keep selected sentence within bounds
-  const safeSelectedIdx =
-    audit.sentences.length > 0
-      ? Math.min(selectedSentenceIdx, audit.sentences.length - 1)
-      : 0;
-  const selectedSentence = audit.sentences[safeSelectedIdx] ?? null;
-
-  // Paragraph structural matches for the selected sentence's paragraph (or whole draft)
-  const structuralMatches = useMemo(() => {
-    if (!debouncedDraft.trim()) return [];
-    let querySlice = debouncedDraft;
-    if (selectedSentence) {
-      const sameParaSents = audit.sentences.filter(
-        (s) => s.paragraphIndex === selectedSentence.paragraphIndex
-      );
-      if (sameParaSents.length > 0) {
-        querySlice = sameParaSents.map((s) => s.text).join(" ");
-      }
+  // Recompute local stylometric profile whenever writing samples change
+  const profile: VoiceProfile = useMemo(() => {
+    if (documents.length > 0) {
+      const valid = documents.filter((d) => d.text.trim().length > 0);
+      return buildProfile(valid, {
+        label:
+          isDemoMode
+            ? "Example Voice Profile (Synthetic)"
+            : valid.length === 1
+              ? valid[0]!.title
+              : `${valid.length}-Sample Personal Voice`,
+        includeText: true,
+      });
     }
-    return matchParagraphs(querySlice, profile, { topK: 3 });
-  }, [debouncedDraft, selectedSentence, audit.sentences, profile]);
+    if (importedProfile) return importedProfile;
+    return buildProfile([], { label: "Empty Workspace", includeText: true });
+  }, [documents, importedProfile, isDemoMode]);
 
-  const blueprint = useMemo(
-    () =>
-      buildBlueprint(profile, brief, {
-        includeApprovedExamples: includeExamplesInExport,
-        approvedExemplarIds,
-      }),
-    [profile, brief, includeExamplesInExport, approvedExemplarIds]
+  const draftWordCount = useMemo(() => countWordsQuick(draftText), [draftText]);
+
+  const activeBriefForChecks = useMemo(
+    () => (brief.requiredFacts.length > 0 || brief.claimsToAvoid.length > 0 ? brief : undefined),
+    [brief]
   );
 
-  const refinementPlan = useMemo(
-    () => buildRefinementPlan(debouncedDraft, profile, brief),
-    [debouncedDraft, profile, brief]
-  );
+  const rewritePromptPkg = useMemo(() => {
+    if (profile.documentCount === 0 || !draftText.trim()) return null;
+    return buildRewritePrompt(draftText, profile, {
+      brief: activeBriefForChecks,
+      includeQuotedExemplars: true,
+    });
+  }, [draftText, profile, activeBriefForChecks]);
 
-  const revisionComparison = useMemo(
-    () => compareRevisions(debouncedDraft, revisedDraft, profile, brief),
-    [debouncedDraft, revisedDraft, profile, brief]
-  );
+  const canRewrite = profile.documentCount > 0 && draftText.trim().length > 0 && !isExtracting;
 
-  const editDiff = useMemo(
-    () => diffEdits(debouncedDraft, revisedDraft),
-    [debouncedDraft, revisedDraft]
-  );
+  // Move focus to "Your rewrite" heading when a rewrite result appears
+  const focusResultHeading = () => {
+    requestAnimationFrame(() => {
+      resultHeadingRef.current?.focus();
+    });
+  };
 
-  const voiceSpec = useMemo(
-    () =>
-      exportVoiceSpec(profile, {
-        includeApprovedExamples: includeExamplesInExport,
-        approvedExemplarIds,
-        targetRegister: brief.targetRegister,
-      }),
-    [profile, includeExamplesInExport, approvedExemplarIds, brief.targetRegister]
-  );
-
-  // Local 4-format file extraction (.txt, .md, .docx, .pdf)
   async function handleFilesSelected(fileList: FileList | null) {
     if (!fileList || fileList.length === 0) return;
     const files = Array.from(fileList);
     if (documents.length + files.length > EXTRACTION_LIMITS.maxFiles) {
-      notify(`File cap is ${EXTRACTION_LIMITS.maxFiles} documents per session.`);
+      notify(`You can add up to ${EXTRACTION_LIMITS.maxFiles} writing samples.`);
       return;
     }
 
@@ -214,1583 +209,1060 @@ export function App() {
 
     if (newlyRejected.length > 0) {
       setRejectedFiles((prev) => [...newlyRejected, ...prev]);
+      setShowSamplesDrawer(true);
     }
+
     if (newlyAdded.length > 0) {
-      const nextDocs = [...documents, ...newlyAdded];
-      setDocuments(nextDocs);
-      const nextProfile = buildProfile(nextDocs, {
-        label: `${nextDocs.length}-Document Personal Profile`,
-        includeText: true,
-      });
-      setProfile(nextProfile);
-      setApprovedExemplarIds([]);
-      notify(
-        `Extracted ${newlyAdded.length} file(s) locally and rebuilt profile (${nextProfile.totalWords} words).`
-      );
+      setImportedProfile(null);
+      if (isDemoMode) {
+        // Adding user files exits demo mode cleanly without mixing demo files with user files
+        setIsDemoMode(false);
+        setBrief(EMPTY_BRIEF);
+        setDocuments(newlyAdded);
+      } else {
+        setDocuments((prev) => [...prev, ...newlyAdded]);
+      }
+      setRewriteError(null);
+      notify(`Added ${newlyAdded.length} writing sample${newlyAdded.length === 1 ? "" : "s"} locally.`);
     } else if (newlyRejected.length > 0) {
-      notify(`${newlyRejected.length} file(s) could not be extracted — see diagnostics below.`);
+      notify(`Could not read ${newlyRejected.length} file${newlyRejected.length === 1 ? "" : "s"}. See sample details.`);
     }
   }
 
-  function handleBuildProfile(goToAudit = false) {
-    const valid = documents.filter((d) => d.text.trim().length > 0);
-    if (valid.length === 0) {
-      notify("Upload or paste at least one document first.");
-      return;
-    }
-    const built = buildProfile(valid, {
-      label:
-        valid.length === 1
-          ? valid[0]!.title
-          : `${valid.length}-Document Voice Profile`,
-      includeText: true,
-    });
-    setProfile(built);
-    setApprovedExemplarIds([]);
-    notify(
-      `Built ${built.confidenceTier} profile from ${built.documentCount} document(s) (${built.totalSentences} sentences).`
-    );
-    if (goToAudit) setActiveTab("audit");
-  }
-
-  function handleAddPastedDocument() {
+  function handleAddPastedSample() {
     if (!pasteBody.trim()) {
-      notify("Paste some writing before adding a document.");
+      notify("Paste a writing sample before adding.");
       return;
     }
-    const nextDoc: DocumentInput = {
+    const title = pasteTitle.trim() || `Sample ${documents.length + 1}`;
+    const doc: DocumentInput = {
       id: `paste-${Date.now()}`,
-      title: pasteTitle.trim() || `Pasted Sample ${documents.length + 1}`,
+      title,
       format: "paste",
       text: pasteBody.trim(),
     };
-    const nextDocs = [...documents, nextDoc];
-    setDocuments(nextDocs);
+    setImportedProfile(null);
+    if (isDemoMode) {
+      setIsDemoMode(false);
+      setBrief(EMPTY_BRIEF);
+      setDocuments([doc]);
+    } else {
+      setDocuments((prev) => [...prev, doc]);
+    }
     setPasteTitle("");
     setPasteBody("");
-    setShowPasteBox(false);
-    setProfile(
-      buildProfile(nextDocs, {
-        label: `${nextDocs.length}-Document Personal Profile`,
-        includeText: true,
-      })
-    );
-    notify(`Added "${nextDoc.title}" and updated voice profile.`);
+    setShowPasteDrawer(false);
+    setRewriteError(null);
+    notify(`Added "${title}".`);
   }
 
-  function loadDemoPreset(preset: DemoPreset) {
+  function handleRemoveSample(id: string) {
+    setDocuments((prev) => prev.filter((d) => d.id !== id));
+    notify("Removed writing sample.");
+  }
+
+  function handleLoadDemo(preset: DemoPreset = SYNTHETIC_TWO_DOC_DEMO) {
+    abortRunningRewrite();
+    setIsDemoMode(true);
+    setImportedProfile(null);
     setDocuments(preset.documents);
     setRejectedFiles([]);
-    const built = buildProfile(preset.documents, {
-      label: preset.name,
-      includeText: true,
-    });
-    setProfile(built);
-    setApprovedExemplarIds([]);
+    setDraftText(preset.driftedDraft);
     setBrief(preset.brief);
-    setDraftInput(preset.driftedDraft);
-    setDebouncedDraft(preset.driftedDraft);
-    setRevisedDraft(preset.faithfulDraft);
-    setSelectedSentenceIdx(0);
-    setHumanChecks({});
-    notify(`Loaded demo: ${preset.name}`);
+    setRewrittenText("");
+    setVerification(null);
+    setWorkspaceMode("input");
+    setShowRewriteSheet(false);
+    setRewriteError(null);
+    notify(`Example loaded: ${preset.name}. Replace with your own files anytime.`);
   }
 
-  function handleStartFresh() {
+  function handleClearDemoOrReset() {
+    abortRunningRewrite();
+    setIsDemoMode(false);
+    setImportedProfile(null);
     setDocuments([]);
     setRejectedFiles([]);
-    setProfile(buildProfile([], { label: "Empty Workspace", includeText: true }));
-    setApprovedExemplarIds([]);
-    setDraftInput("");
-    setDebouncedDraft("");
-    setRevisedDraft("");
-    setFeedbackProfile(null);
-    setShowPasteBox(true);
-    setActiveTab("intake");
-    notify("Cleared workspace in memory. Drop your own files or paste text to begin.");
+    setDraftText("");
+    setBrief(EMPTY_BRIEF);
+    setRewrittenText("");
+    setVerification(null);
+    setManualPasteDraft("");
+    setShowRewriteSheet(false);
+    setShowSamplesDrawer(false);
+    setShowPasteDrawer(false);
+    setWorkspaceMode("input");
+    setRewriteError(null);
+    notify("Workspace cleared.");
   }
 
-  async function handleImportProfileJson(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const parsed = JSON.parse(text) as unknown;
-      const checked = validateProfile(parsed);
-      if (!checked.ok) {
-        notify(`Invalid profile JSON: ${checked.error}`);
-        return;
-      }
-      setProfile(checked.profile);
-      setApprovedExemplarIds([]);
-      notify(`Imported validated profile "${checked.profile.label}" (${checked.profile.documentCount} docs).`);
-    } catch {
-      notify("Could not parse profile JSON file.");
-    } finally {
-      e.target.value = "";
+  function abortRunningRewrite(announce = false) {
+    const wasRunning = Boolean(abortControllerRef.current);
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
     }
+    runIdRef.current += 1;
+    setIsRunningRewrite(false);
+    setProgress(null);
+    if (announce && wasRunning) {
+      setRewriteError(null);
+      notify("Rewrite cancelled. Your original draft is intact.");
+    }
+  }
+
+  function applyVerifiedResult(
+    candidateText: string,
+    resultVerification: RewriteVerificationResult,
+    engineLabel: string
+  ) {
+    setRewrittenText(candidateText);
+    setVerification(resultVerification);
+    setRewriteEngineLabel(engineLabel);
+    setSubstanceWarningDismissed(false);
+    setShowRewriteSheet(false);
+    setRewriteError(null);
+    setWorkspaceMode("result");
+    setMobilePane("rewrite");
+    setLiveAnnouncement(
+      resultVerification.blockSilentReplace
+        ? "Rewrite ready for review. Some details from your draft may be missing."
+        : "Your rewrite is ready."
+    );
+    focusResultHeading();
+  }
+
+  async function executeAdapterRewrite(source: "provider" | "test") {
+    if (!canRewrite) return;
+
+    abortRunningRewrite();
+    const currentRunId = runIdRef.current;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    lastRunSourceRef.current = source;
+
+    setWorkspaceMode("input");
+    setIsRunningRewrite(true);
+    setRewriteError(null);
+    setProgress({ phase: "checking", message: "Preparing voice guidance…" });
+
+    try {
+      const result = await runBoundedRewrite({
+        draftText,
+        profile,
+        brief: activeBriefForChecks,
+        compactPrompt: false,
+        engineLabel: source === "provider" ? providerConfig.model.trim() || "Configured provider" : "Test adapter",
+        signal: controller.signal,
+        onProgress: (p) => {
+          if (runIdRef.current === currentRunId) {
+            setProgress(p);
+          }
+        },
+        generate: async (promptPkg, signal) => {
+          if (source === "test" && typeof window.__PROSEGRAIN_TEST_REWRITER__ === "function") {
+            return await window.__PROSEGRAIN_TEST_REWRITER__(promptPkg);
+          }
+          return await callOpenAiCompatibleProvider(providerConfig, promptPkg, signal);
+        },
+      });
+
+      if (runIdRef.current !== currentRunId) return;
+      applyVerifiedResult(result.candidateText, result.verification, result.engineLabel);
+    } catch (err) {
+      if (runIdRef.current !== currentRunId) return;
+      if (err instanceof DOMException && err.name === "AbortError") {
+        setRewriteError(null);
+        notify("Rewrite cancelled. Your original draft is intact.");
+      } else {
+        const message = err instanceof Error ? err.message : "Rewrite failed.";
+        setRewriteError(message);
+        setLiveAnnouncement(`Rewrite error: ${message}`);
+      }
+    } finally {
+      if (runIdRef.current === currentRunId) {
+        abortControllerRef.current = null;
+        setIsRunningRewrite(false);
+        setProgress(null);
+      }
+    }
+  }
+
+  function handlePrimaryRewriteClick() {
+    if (!canRewrite) {
+      notify("Add at least one writing sample and paste a draft first.");
+      return;
+    }
+
+    // If an explicit Playwright/CI test adapter is attached, run it directly
+    if (typeof window.__PROSEGRAIN_TEST_REWRITER__ === "function") {
+      void executeAdapterRewrite("test");
+      return;
+    }
+
+    // If user explicitly configured a provider & consented, run it directly
+    if (
+      assistTab === "provider" &&
+      providerConsent &&
+      providerConfig.endpointUrl.trim() &&
+      providerConfig.model.trim()
+    ) {
+      void executeAdapterRewrite("provider");
+      return;
+    }
+
+    // Otherwise open the honest inline rewrite options sheet in the same workspace
+    setRewriteError(null);
+    setShowRewriteSheet(true);
+    setLiveAnnouncement("Choose how to generate your rewrite below.");
+  }
+
+  function handleApplyManualRewrite() {
+    if (!manualPasteDraft.trim()) {
+      notify("Paste the rewritten draft to inspect and verify it.");
+      return;
+    }
+    const checked = verifyRewriteCandidate(draftText, manualPasteDraft, profile, {
+      brief: activeBriefForChecks,
+    });
+    applyVerifiedResult(manualPasteDraft.trim(), checked, "Pasted rewrite");
   }
 
   async function copyToClipboard(text: string, label: string) {
     try {
       await navigator.clipboard.writeText(text);
-      notify(`Copied ${label} to clipboard.`);
+      notify(`Copied ${label}.`);
     } catch {
-      notify(`Clipboard unavailable — use Download for ${label}.`);
+      notify(`Clipboard unavailable—select and copy ${label} directly.`);
     }
   }
 
-  function toggleExemplarApproval(id: string) {
-    setApprovedExemplarIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-    );
-  }
-
-  function handleRecordFeedback() {
-    const res = updateFeedbackProfile(feedbackProfile, editDiff, {
-      confirmStyleOnly,
-    });
-    setFeedbackProfile(res.profile);
-    notify(res.reason);
-  }
-
-  function handleAddFact() {
-    if (!newFactLabel.trim() || !newFactTokens.trim()) {
-      notify("Enter both a fact description and comma-separated verifiable tokens.");
-      return;
-    }
-    const tokens = newFactTokens
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const nextFact: FactRequirement = {
-      id: `fact-${Date.now()}`,
-      label: newFactLabel.trim(),
-      mustInclude: tokens,
-      category: newFactCat,
-    };
-    setBrief((prev) => ({
-      ...prev,
-      requiredFacts: [...prev.requiredFacts, nextFact],
-    }));
-    setNewFactLabel("");
-    setNewFactTokens("");
-  }
+  // Build compact sample strip summary (count + at most 2 names)
+  const visibleSampleNames = documents.slice(0, 2).map((d) => d.title);
+  const extraSampleCount = Math.max(0, documents.length - 2);
 
   return (
-    <div className="app-shell">
-      <header className="topbar">
-        <div className="brand-group">
-          <h1 className="brand-title">Prosegrain</h1>
-          <span className="brand-sub">Local Stylometry &amp; Voice Alignment Workbench · v{PROSEGRAIN_VERSION}</span>
-          <span className="privacy-pill" title="All parsing and scoring runs strictly in browser memory with zero remote requests">
-            100% Local · $0 API · 0 Uploads
-          </span>
+    <>
+      <WaterGridCanvas paused={isRunningRewrite} disabled={gridDisabled} />
+
+      <div className="app-root">
+        <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+          {liveAnnouncement}
         </div>
 
-        <div className="topbar-actions">
-          <span className="badge badge-neutral" aria-label="Active profile summary">
-            {profile.documentCount} doc(s) · {profile.totalSentences} sents · {profile.confidenceTier}
-          </span>
-          <input
-            ref={profileImportRef}
-            type="file"
-            accept=".json,application/json"
-            className="sr-only"
-            aria-label="Import saved profile JSON"
-            onChange={handleImportProfileJson}
-          />
+        <header className="topbar">
           <button
             type="button"
-            className="btn btn-sm"
-            onClick={() => profileImportRef.current?.click()}
+            className="brand-mark"
+            onClick={() => setPageView("editor")}
           >
-            Import Profile
+            Prosegrain
           </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={profile.documentCount === 0}
-            onClick={() => {
-              const safe = toSourceSafeProfile(profile);
-              downloadTextFile(
-                "prosegrain-profile.safe.json",
-                JSON.stringify(safe, null, 2) + "\n",
-                "application/json"
-              );
-              notify("Downloaded source-safe profile JSON (zero raw text, zero paths).");
-            }}
-          >
-            Export Safe Profile
-          </button>
-          <button type="button" className="btn btn-sm" onClick={handleStartFresh}>
-            Clear / Start Own
-          </button>
-        </div>
-      </header>
 
-      <nav className="nav-tabs" role="tablist" aria-label="Workbench stages">
-        {[
-          { id: "intake", label: "1. Corpus & Forensic Profile" },
-          { id: "audit", label: "2. Draft Audit & Heatmap" },
-          { id: "workflow", label: "3. Blueprint & Rewrite Loop" },
-          { id: "export", label: "4. Diff, Feedback & Spec Export" },
-        ].map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            role="tab"
-            id={`tab-${t.id}`}
-            aria-selected={activeTab === t.id}
-            className="nav-tab"
-            onClick={() => setActiveTab(t.id as TabId)}
-          >
-            {t.label}
-          </button>
-        ))}
-      </nav>
-
-      <main className="main-container">
-        {/* ================= TAB 1: INTAKE & FORENSIC PROFILE ================= */}
-        {activeTab === "intake" && (
-          <section aria-labelledby="tab-intake">
-            <div className="intake-hero">
-              <div
-                className={`dropzone ${isDragging ? "dragging" : ""}`}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setIsDragging(true);
-                }}
-                onDragLeave={() => setIsDragging(false)}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setIsDragging(false);
-                  void handleFilesSelected(e.dataTransfer.files);
-                }}
-              >
-                <h2 className="dropzone-heading">Drop your writing</h2>
-                <p className="muted" style={{ margin: "0 auto", maxWidth: "46ch" }}>
-                  Upload two or more essays, papers, or notes—extracted strictly in your browser with
-                  zero server upload. Even two documents build an actionable forensic profile.
-                </p>
-                <div className="format-chips" aria-label="Supported file formats">
-                  <span className="chip">.txt</span>
-                  <span className="chip">.md</span>
-                  <span className="chip">.docx</span>
-                  <span className="chip">.pdf (text)</span>
-                  <span className="chip">Paste</span>
-                </div>
-
-                <input
-                  ref={fileInputRef}
-                  id="corpus-file-input"
-                  type="file"
-                  multiple
-                  accept=".txt,.md,.markdown,.docx,.pdf"
-                  className="sr-only"
-                  onChange={(e) => {
-                    void handleFilesSelected(e.target.files);
-                    e.target.value = "";
-                  }}
-                />
-
-                <div className="dropzone-actions">
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={isExtracting}
-                    onClick={() => fileInputRef.current?.click()}
-                  >
-                    {isExtracting ? "Extracting locally…" : "Choose files (.txt, .md, .docx, .pdf)"}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => setShowPasteBox((v) => !v)}
-                  >
-                    {showPasteBox ? "Hide paste box" : "Paste text instead"}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={documents.length === 0}
-                    onClick={() => handleBuildProfile(true)}
-                  >
-                    Build my voice profile
-                  </button>
-                </div>
-              </div>
-
-              <div className="card" style={{ marginBottom: 0 }}>
-                <h3 className="subsection-title">Instant Public Demo Presets</h3>
-                <p className="muted" style={{ marginTop: 0 }}>
-                  Explore immediately with clean public-domain or freshly authored synthetic corpora,
-                  or clear and upload your own writing.
-                </p>
-                <div style={{ display: "flex", flexDirection: "column", gap: "0.55rem" }}>
-                  {DEMO_PRESETS.map((preset) => (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      className="btn"
-                      style={{ justifyContent: "space-between", textAlign: "left" }}
-                      onClick={() => loadDemoPreset(preset)}
-                    >
-                      <span>{preset.name}</span>
-                      <span className="mono" style={{ fontSize: "0.75rem", color: "var(--accent)" }}>
-                        Load
-                      </span>
-                    </button>
-                  ))}
-                </div>
-                <p className="muted" style={{ fontSize: "0.76rem", marginBottom: 0, marginTop: "0.75rem" }}>
-                  Caps: up to {EXTRACTION_LIMITS.maxFiles} files, {EXTRACTION_LIMITS.maxFileBytes / (1024 * 1024)} MB/file,{" "}
-                  {EXTRACTION_LIMITS.maxPdfPages} PDF pages. Scanned/encrypted PDFs show paste guidance.
-                </p>
-              </div>
-            </div>
-
-            {showPasteBox && (
-              <div className="card card-white">
-                <h3 className="section-title" style={{ marginBottom: "0.6rem" }}>
-                  Paste a Reference Document
-                </h3>
-                <div className="field-row">
-                  <label className="field-label" htmlFor="paste-title">
-                    Document title
-                  </label>
-                  <input
-                    id="paste-title"
-                    type="text"
-                    placeholder="e.g., Extended Essay — Draft 2"
-                    value={pasteTitle}
-                    onChange={(e) => setPasteTitle(e.target.value)}
-                  />
-                </div>
-                <div className="field-row">
-                  <label className="field-label" htmlFor="paste-body">
-                    Prose text
-                  </label>
-                  <textarea
-                    id="paste-body"
-                    className="prose-editor"
-                    placeholder="Paste your own essay, report, or article here..."
-                    value={pasteBody}
-                    onChange={(e) => setPasteBody(e.target.value)}
-                  />
-                </div>
-                <button type="button" className="btn btn-primary" onClick={handleAddPastedDocument}>
-                  Add pasted document to corpus
-                </button>
-              </div>
-            )}
-
-            {rejectedFiles.length > 0 && (
-              <div className="notice notice-danger" role="alert">
-                <strong>Rejected file(s) ({rejectedFiles.length}):</strong>
-                <ul style={{ margin: "0.35rem 0 0 1.2rem", padding: 0 }}>
-                  {rejectedFiles.map((r, i) => (
-                    <li key={`${r.fileName}-${i}`}>
-                      <strong>{r.fileName}</strong>: {r.error} <em>{r.guidance}</em>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {/* Editable Extracted Text Preview per Document */}
-            <div className="card">
-              <div className="card-header">
-                <div>
-                  <h3 className="section-title">
-                    Extracted Corpus Review ({documents.length} document{documents.length === 1 ? "" : "s"})
-                  </h3>
-                  <div className="muted">
-                    Review or edit extracted text before rebuilding your fingerprint. Document boundaries are strictly preserved.
-                  </div>
-                </div>
+          <nav className="topbar-nav" aria-label="Workspace navigation">
+            {isDemoMode && (
+              <span className="demo-indicator" data-testid="demo-mode-banner">
+                Example mode
                 <button
                   type="button"
-                  className="btn btn-primary btn-sm"
-                  disabled={documents.length === 0}
-                  onClick={() => handleBuildProfile(false)}
+                  className="demo-clear-btn"
+                  onClick={handleClearDemoOrReset}
                 >
-                  Recompute profile from edited text
+                  Clear
                 </button>
-              </div>
-
-              {documents.length === 0 ? (
-                <p className="muted">No documents loaded yet. Drop `.txt`, `.md`, `.docx`, or `.pdf` files above, paste prose, or load a demo preset.</p>
-              ) : (
-                <div className="two-col">
-                  {documents.map((doc, idx) => {
-                    const summary = profile.documents.find((d) => d.id === doc.id);
-                    return (
-                      <div key={doc.id} className="card card-white" style={{ marginBottom: 0 }}>
-                        <div className="card-header" style={{ marginBottom: "0.45rem" }}>
-                          <div>
-                            <strong>{doc.title}</strong>{" "}
-                            <span className="chip">{doc.format ?? "paste"}</span>{" "}
-                            {summary && (
-                              <span className="badge badge-neutral">
-                                {summary.wordCount}w · {summary.sentenceCount} sents · {summary.registerBand}
-                              </span>
-                            )}
-                          </div>
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            aria-label={`Remove ${doc.title}`}
-                            onClick={() => {
-                              const next = documents.filter((d) => d.id !== doc.id);
-                              setDocuments(next);
-                              setProfile(buildProfile(next, { includeText: true }));
-                            }}
-                          >
-                            Remove
-                          </button>
-                        </div>
-                        {summary && summary.warnings.length > 0 && (
-                          <div className="notice notice-warn" style={{ padding: "0.4rem 0.6rem", fontSize: "0.8rem" }}>
-                            {summary.warnings.join(" ")}
-                          </div>
-                        )}
-                        <label className="sr-only" htmlFor={`doc-preview-${idx}`}>
-                          Editable text for {doc.title}
-                        </label>
-                        <textarea
-                          id={`doc-preview-${idx}`}
-                          className="prose-editor"
-                          style={{ minHeight: "120px", fontSize: "0.88rem" }}
-                          value={doc.text}
-                          onChange={(e) => {
-                            const updated = documents.map((d) =>
-                              d.id === doc.id ? { ...d, text: e.target.value } : d
-                            );
-                            setDocuments(updated);
-                          }}
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Two-Document Forensic Profile Breakdown */}
-            {profile.documentCount > 0 && (
-              <div className="card">
-                <div className="card-header">
-                  <div>
-                    <h3 className="section-title">Forensic Voice Fingerprint — {profile.label}</h3>
-                    <div className="muted">{profile.confidenceNote}</div>
-                  </div>
-                  <span
-                    className={
-                      profile.forensic.crossGenreStability === "consistent-within-sample"
-                        ? "badge badge-ok"
-                        : "badge badge-warn"
-                    }
-                  >
-                    {profile.forensic.mode} · {profile.forensic.crossGenreStability}
-                  </span>
-                </div>
-
-                <div className="metric-strip">
-                  <div className="metric-box">
-                    <div className="metric-label">Sentence Median</div>
-                    <div className="metric-value">{profile.cadence.median}w</div>
-                    <div className="metric-sub">IQR {profile.cadence.q25}–{profile.cadence.q75}w</div>
-                  </div>
-                  <div className="metric-box">
-                    <div className="metric-label">Burstiness (B)</div>
-                    <div className="metric-value">{profile.cadence.burstiness}</div>
-                    <div className="metric-sub">CV {profile.cadence.cv} · adj Δ {profile.cadence.meanAdjDiff}w</div>
-                  </div>
-                  <div className="metric-box">
-                    <div className="metric-label">MTLD (0.72)</div>
-                    <div className="metric-value">
-                      {profile.lexical.status === "available" ? profile.lexical.value : "n/a"}
-                    </div>
-                    <div className="metric-sub">
-                      {profile.lexical.status === "available"
-                        ? `fwd ${profile.lexical.forward} / rev ${profile.lexical.backward}`
-                        : profile.lexical.reason}
-                    </div>
-                  </div>
-                  <div className="metric-box">
-                    <div className="metric-label">Punctuation / 1k</div>
-                    <div className="metric-value">{profile.punctuationPer1k.commas} ,</div>
-                    <div className="metric-sub">
-                      {profile.punctuationPer1k.emDashes} — · {profile.punctuationPer1k.semicolons} ; ·{" "}
-                      {profile.punctuationPer1k.colons} :
-                    </div>
-                  </div>
-                  <div className="metric-box">
-                    <div className="metric-label">Clause Rhythm*</div>
-                    <div className="metric-value">{profile.forensic.clauseRhythm.meanClausesPerSentence}/sent</div>
-                    <div className="metric-sub">
-                      {Math.round(profile.forensic.clauseRhythm.punctBoundaryShare * 100)}% punct · heuristic
-                    </div>
-                  </div>
-                </div>
-
-                <div className="notice">
-                  <strong>Observed Register Band (not a hard rule):</strong> {profile.forensic.registerCeilingNote}
-                </div>
-
-                {/* Leave-One-Document-Out (LODO) Sensitivity */}
-                <div className="card card-white">
-                  <h4 className="subsection-title">Leave-One-Document-Out (LODO) Sensitivity</h4>
-                  <p className="muted" style={{ marginTop: 0 }}>
-                    {profile.forensic.lodoSensitivity.summary}
-                  </p>
-                  {profile.forensic.lodoSensitivity.checks.length > 0 && (
-                    <div className="table-wrap">
-                      <table className="data-table">
-                        <thead>
-                          <tr>
-                            <th>Held-Out Work</th>
-                            <th>Cadence W₁ (words)</th>
-                            <th>JS Distance</th>
-                            <th>Burrows&apos; Δ</th>
-                            <th>Punct |z|</th>
-                          </tr>
-                        </thead>
-                        <tbody className="mono">
-                          {profile.forensic.lodoSensitivity.checks.map((c) => (
-                            <tr key={c.heldOutDocId}>
-                              <td style={{ fontFamily: "var(--font-sans)" }}>{c.heldOutTitle}</td>
-                              <td>{c.cadenceW1}</td>
-                              <td>{c.jsDistance}</td>
-                              <td>{c.burrowsDelta ?? "n/a"}</td>
-                              <td>{c.punctuationMeanAbsZ ?? "n/a"}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </div>
-
-                <div className="three-col">
-                  <div className="card card-white" style={{ marginBottom: 0 }}>
-                    <h4 className="subsection-title">Recurrent Habits ({profile.forensic.recurrentPatterns.length})</h4>
-                    {profile.forensic.recurrentPatterns.length === 0 ? (
-                      <p className="muted">Add a second document to separate recurrent patterns from single-work habits.</p>
-                    ) : (
-                      <ul style={{ margin: 0, paddingLeft: "1.1rem", fontSize: "0.84rem" }}>
-                        {profile.forensic.recurrentPatterns.slice(0, 6).map((p) => (
-                          <li key={p.id} style={{ marginBottom: "0.35rem" }}>
-                            <strong>{p.label}:</strong> {p.explanation}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-
-                  <div className="card card-white" style={{ marginBottom: 0 }}>
-                    <h4 className="subsection-title">Single-Document Habits ({profile.forensic.singleDocumentHabits.length})</h4>
-                    {profile.forensic.singleDocumentHabits.length === 0 ? (
-                      <p className="muted">No divergent single-document habits flagged.</p>
-                    ) : (
-                      <ul style={{ margin: 0, paddingLeft: "1.1rem", fontSize: "0.84rem" }}>
-                        {profile.forensic.singleDocumentHabits.slice(0, 6).map((p) => (
-                          <li key={p.id} style={{ marginBottom: "0.35rem" }}>
-                            <strong>{p.label}:</strong> {p.explanation}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-
-                  <div className="card card-white" style={{ marginBottom: 0 }}>
-                    <h4 className="subsection-title">Unsupported / Gated ({profile.forensic.unsupportedFeatures.length})</h4>
-                    {profile.forensic.unsupportedFeatures.length === 0 ? (
-                      <p className="muted">All five core feature families meet their minimum support gates.</p>
-                    ) : (
-                      <ul style={{ margin: 0, paddingLeft: "1.1rem", fontSize: "0.84rem" }}>
-                        {profile.forensic.unsupportedFeatures.map((u, i) => (
-                          <li key={i} style={{ marginBottom: "0.35rem" }}>
-                            <strong>{u.feature}:</strong> {u.reason}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                </div>
-
-                {/* Curated Structural Exemplar Bank */}
-                {profile.exemplars.length > 0 && (
-                  <div className="card card-white" style={{ marginTop: "0.9rem", marginBottom: 0 }}>
-                    <div className="card-header">
-                      <div>
-                        <h4 className="subsection-title" style={{ marginBottom: 2 }}>
-                          Curated Structural Exemplar Bank ({profile.exemplars.length})
-                        </h4>
-                        <div className="muted" style={{ fontSize: "0.8rem" }}>
-                          Default exports use abstract patterns only. Opt in per snippet to quote raw prose as reference data.
-                        </div>
-                      </div>
-                    </div>
-                    <div className="two-col">
-                      {profile.exemplars.map((ex) => {
-                        const checked = approvedExemplarIds.includes(ex.id);
-                        return (
-                          <div
-                            key={ex.id}
-                            style={{
-                              border: "1px solid var(--border)",
-                              borderRadius: "var(--radius)",
-                              padding: "0.7rem",
-                              background: "var(--bg-card)",
-                            }}
-                          >
-                            <div style={{ display: "flex", justifyContent: "space-between", gap: "0.5rem", marginBottom: "0.35rem" }}>
-                              <span className="badge badge-neutral">
-                                {ex.role.toUpperCase()} · {ex.docTitle}
-                              </span>
-                              <label style={{ fontSize: "0.78rem", display: "inline-flex", alignItems: "center", gap: "0.3rem", cursor: "pointer" }}>
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  disabled={!ex.text}
-                                  onChange={() => toggleExemplarApproval(ex.id)}
-                                />
-                                Opt-in quote
-                              </label>
-                            </div>
-                            <div style={{ fontSize: "0.83rem", marginBottom: "0.3rem" }}>
-                              <strong>Pattern:</strong> {ex.abstractPattern}
-                            </div>
-                            <div className="muted" style={{ fontSize: "0.78rem" }}>
-                              {ex.whyChosen}
-                            </div>
-                            {ex.text && (
-                              <details style={{ marginTop: "0.4rem", fontSize: "0.82rem" }}>
-                                <summary style={{ cursor: "pointer", color: "var(--accent)" }}>
-                                  Preview local excerpt ({ex.wordCount}w)
-                                </summary>
-                                <p className="prose-text" style={{ fontSize: "0.88rem", margin: "0.35rem 0 0 0" }}>
-                                  {ex.text}
-                                </p>
-                              </details>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
+              </span>
             )}
-          </section>
-        )}
+            <button
+              type="button"
+              className="nav-link"
+              onClick={() => setGridDisabled((v) => !v)}
+              aria-pressed={gridDisabled}
+              title="Toggle decorative background water grid"
+            >
+              {gridDisabled ? "Show grid" : "Hide grid"}
+            </button>
+            <button
+              type="button"
+              className="nav-link"
+              onClick={() => setPageView(pageView === "analysis" ? "editor" : "analysis")}
+              aria-current={pageView === "analysis" ? "page" : undefined}
+            >
+              {pageView === "analysis" ? "Back to editor" : "Analysis"}
+            </button>
+          </nav>
+        </header>
 
-        {/* ================= TAB 2: DRAFT AUDIT & HEATMAP ================= */}
-        {activeTab === "audit" && (
-          <section aria-labelledby="tab-audit">
-            <div className="workbench-grid">
-              {/* Left Column: Draft Editor, Inline Sentence Heatmap, SVG Charts */}
-              <div>
-                <div className="card">
-                  <div className="card-header">
-                    <div>
-                      <h2 className="section-title">Draft Under Audit</h2>
-                      <div className="muted mono" style={{ fontSize: "0.78rem" }}>
-                        {audit.wordCount} words · {audit.sentenceCount} sentences · recomputed locally in {auditLatencyMs} ms
-                      </div>
-                    </div>
-                    <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        onClick={() => setDraftInput(SYNTHETIC_TWO_DOC_DEMO.driftedDraft)}
-                      >
-                        Drifted Draft
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        onClick={() => setDraftInput(SYNTHETIC_TWO_DOC_DEMO.faithfulDraft)}
-                      >
-                        Faithful Draft
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        onClick={() => setDraftInput(SYNTHETIC_TWO_DOC_DEMO.substanceDropCandidate)}
-                      >
-                        Substance-Drop Control
-                      </button>
-                    </div>
-                  </div>
-                  <label className="sr-only" htmlFor="draft-audit-editor">
-                    Draft prose to audit
-                  </label>
-                  <textarea
-                    id="draft-audit-editor"
-                    className="prose-editor"
-                    placeholder="Paste any draft (human or AI-assisted) to inspect sentence-by-sentence voice alignment..."
-                    value={draftInput}
-                    onChange={(e) => setDraftInput(e.target.value)}
-                  />
-                </div>
+        {pageView === "analysis" ? (
+          <AnalysisView
+            documents={documents}
+            profile={profile}
+            draftText={draftText}
+            revisedText={rewrittenText}
+            brief={brief}
+            isDemoMode={isDemoMode}
+            onBackToEditor={() => setPageView("editor")}
+            onUpdateDocumentText={(id, text) =>
+              setDocuments((prev) => prev.map((d) => (d.id === id ? { ...d, text } : d)))
+            }
+            onRemoveDocument={handleRemoveSample}
+            onRebuildProfile={() => notify("Updated voice profile from edited samples.")}
+            onImportProfile={(p) => {
+              setImportedProfile(p);
+              setIsDemoMode(false);
+            }}
+            onChangeDraft={setDraftText}
+            onChangeRevised={setRewrittenText}
+            onChangeBrief={setBrief}
+            onLoadDemo={(preset) => handleLoadDemo(preset)}
+            onNotify={notify}
+          />
+        ) : (
+          <main
+            className={`editor-stage ${
+              workspaceMode === "result" && showOriginalCompare ? "wide-compare" : ""
+            }`}
+          >
+            <section className="hero-block" aria-labelledby="hero-h1">
+              <h1 id="hero-h1" className="hero-headline">
+                Make this draft{" "}
+                <br />
+                sound like you.
+              </h1>
+              <p className="hero-sub">
+                Add a few things you’ve written. Paste a draft and rewrite it in your own voice.
+                <button
+                  type="button"
+                  className="example-link"
+                  onClick={() => handleLoadDemo(SYNTHETIC_TWO_DOC_DEMO)}
+                >
+                  Try an example
+                </button>
+              </p>
+            </section>
 
-                {/* Inline Sentence-by-Sentence Heatmap */}
-                <div className="card">
-                  <div className="card-header">
-                    <div>
-                      <h3 className="section-title">Sentence-by-Sentence Drift Heatmap</h3>
-                      <div className="muted">
-                        Click or Tab to any sentence to inspect its exact UTF-16 span, statistical reasons, and structural matches.
-                      </div>
-                    </div>
-                    <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
-                      <span className="badge badge-ok">Aligned</span>
-                      <span className="badge badge-warn">Mild</span>
-                      <span className="badge badge-moderate">Moderate</span>
-                      <span className="badge badge-danger">Strong</span>
-                    </div>
-                  </div>
-
-                  <div className="heatmap-box" role="region" aria-label="Interactive sentence drift heatmap">
-                    {audit.sentences.length === 0 ? (
-                      <span className="muted">Enter prose above to generate the sentence heatmap.</span>
-                    ) : (
-                      audit.sentences.map((s) => (
-                        <button
-                          key={`${s.index}-${s.start}`}
-                          type="button"
-                          className={`sent-btn sev-${s.severity}`}
-                          aria-pressed={s.index === safeSelectedIdx}
-                          aria-label={`Sentence ${s.index + 1}, ${s.severity} drift, ${s.wordCount} words`}
-                          onClick={() => setSelectedSentenceIdx(s.index)}
-                        >
-                          {s.text}
-                        </button>
-                      ))
-                    )}
-                  </div>
-                </div>
-
-                <CadenceOverlayChart
-                  reference={profile.cadence}
-                  draft={audit.draftCadence}
-                  referenceLabel={profile.label}
-                />
-
-                <FeatureZChart
-                  deviations={audit.featureDeviations}
-                  coverage={audit.coverage}
-                  referenceWords={profile.totalWords}
-                  referenceDocs={profile.documentCount}
-                />
-              </div>
-
-              {/* Right Column: Sticky Selection Inspector */}
-              <aside className="sticky-inspector" aria-label="Audit and sentence selection inspector">
-                <div className="card card-white">
-                  <div className="card-header" style={{ marginBottom: "0.5rem" }}>
-                    <h3 className="subsection-title" style={{ marginBottom: 0 }}>
-                      Voice Alignment Summary
-                    </h3>
-                    <span
-                      className={
-                        audit.alignmentStatus === "calibrated"
-                          ? "badge badge-ok"
-                          : audit.alignmentStatus === "provisional"
-                            ? "badge badge-warn"
-                            : "badge badge-neutral"
-                      }
-                    >
-                      {audit.alignmentStatus}
-                    </span>
-                  </div>
-
-                  <div style={{ display: "flex", alignItems: "baseline", gap: "0.75rem", marginBottom: "0.5rem" }}>
-                    <div className="mono" style={{ fontSize: "2.1rem", fontWeight: 700, color: "var(--accent)" }}>
-                      {audit.alignmentIndex !== null ? `${audit.alignmentIndex}` : "—"}
-                      <span style={{ fontSize: "0.95rem", color: "var(--ink-muted)" }}>/100</span>
-                    </div>
-                    <div className="mono muted" style={{ fontSize: "0.78rem" }}>
-                      Raw dist: <strong>{audit.rawCompositeDistance ?? "n/a"}</strong>
-                      <br />
-                      Coverage: <strong>{audit.supportedFamilies}/{audit.totalFamilies}</strong> families
-                    </div>
-                  </div>
-
-                  <p className="muted" style={{ fontSize: "0.76rem", marginTop: 0, marginBottom: "0.75rem" }}>
-                    {audit.alignmentDisclaimer}
-                  </p>
-
-                  <div className="table-wrap">
-                    <table className="data-table mono" style={{ fontSize: "0.78rem" }}>
-                      <tbody>
-                        <tr>
-                          <td style={{ fontFamily: "var(--font-sans)" }}>Cadence W₁ / JS</td>
-                          <td>
-                            {audit.cadenceW1 !== null ? `${audit.cadenceW1}w` : "n/a"} ·{" "}
-                            {audit.cadenceJsDistance ?? "n/a"}
-                          </td>
-                        </tr>
-                        <tr>
-                          <td style={{ fontFamily: "var(--font-sans)" }}>Burrows&apos; / Cosine Δ</td>
-                          <td>
-                            {audit.burrowsDelta ?? "n/a"} · {audit.cosineDelta ?? "n/a"}
-                          </td>
-                        </tr>
-                        <tr>
-                          <td style={{ fontFamily: "var(--font-sans)" }}>MTLD (0.72)</td>
-                          <td>{audit.draftMtld.value ?? "unavailable"}</td>
-                        </tr>
-                        <tr>
-                          <td style={{ fontFamily: "var(--font-sans)" }}>Editorial Clichés*</td>
-                          <td>
-                            {audit.clicheFlags.length} flag(s) ({audit.clicheRatePer1k}/1k)
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                  <p className="muted" style={{ fontSize: "0.73rem", marginBottom: 0, marginTop: "0.45rem" }}>
-                    *Editorial clichés are concrete editorial flags, excluded from composite distance and never used as authorship claims.
-                  </p>
-                </div>
-
-                {/* Selected Sentence Evidence */}
-                <div className="card card-white">
-                  <div className="card-header" style={{ marginBottom: "0.45rem" }}>
-                    <h3 className="subsection-title" style={{ marginBottom: 0 }}>
-                      Selected Sentence Inspector
-                    </h3>
-                    {selectedSentence && (
-                      <span className={severityBadgeClass(selectedSentence.severity)}>
-                        S{selectedSentence.index + 1} · {selectedSentence.severity}
+            {/* ========== SINGLE CONTINUOUS WORKSPACE SURFACE ========== */}
+            <section className="workspace-surface" aria-label="Writing workspace">
+              {workspaceMode === "input" ? (
+                <>
+                  {/* 1. Compact writing samples strip (drag-drop + keyboard Add files / Paste) */}
+                  <div
+                    className={`sample-strip ${isDragging ? "dragging" : ""}`}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setIsDragging(true);
+                    }}
+                    onDragLeave={() => setIsDragging(false)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setIsDragging(false);
+                      void handleFilesSelected(e.dataTransfer.files);
+                    }}
+                  >
+                    <div className="sample-strip-info">
+                      <span className="strip-label">Your writing samples</span>
+                      <span className="sample-summary" data-testid="sample-summary">
+                        {documents.length === 0 ? (
+                          importedProfile ? (
+                            <>Imported profile · {importedProfile.label}</>
+                          ) : (
+                            <>Drop or add .txt, .md, .docx, or .pdf</>
+                          )
+                        ) : (
+                          <>
+                            <span className="mono">{documents.length}</span>{" "}
+                            {documents.length === 1 ? "sample" : "samples"} ·{" "}
+                            <span className="sample-names">{visibleSampleNames.join(", ")}</span>
+                            {extraSampleCount > 0 && (
+                              <>
+                                {" "}
+                                <button
+                                  type="button"
+                                  className="btn-inline"
+                                  aria-expanded={showSamplesDrawer}
+                                  onClick={() => setShowSamplesDrawer((v) => !v)}
+                                >
+                                  +{extraSampleCount} more
+                                </button>
+                              </>
+                            )}
+                          </>
+                        )}
                       </span>
-                    )}
-                  </div>
+                    </div>
 
-                  {!selectedSentence ? (
-                    <p className="muted">Select a sentence in the heatmap to inspect its statistical diagnostics.</p>
-                  ) : (
-                    <>
-                      <p className="prose-text" style={{ fontSize: "0.93rem", margin: "0 0 0.55rem 0", padding: "0.5rem", background: "var(--bg-card)", borderRadius: "4px", border: "1px solid var(--border)" }}>
-                        {selectedSentence.text}
-                      </p>
-                      <div className="mono muted" style={{ fontSize: "0.76rem", marginBottom: "0.5rem" }}>
-                        UTF-16 span {selectedSentence.start}..{selectedSentence.end} · {selectedSentence.wordCount}w ·
-                        length z = {selectedSentence.lengthZ ?? "n/a"} · direction: {selectedSentence.direction}
-                      </div>
-                      <ul style={{ margin: 0, paddingLeft: "1.1rem", fontSize: "0.84rem" }}>
-                        {selectedSentence.reasons.map((r, i) => (
-                          <li key={i} style={{ marginBottom: "0.3rem" }}>
-                            {r}
-                          </li>
-                        ))}
-                      </ul>
-                    </>
-                  )}
-                </div>
-
-                {/* Closest Structural Reference Paragraphs */}
-                <div className="card card-white" style={{ marginBottom: 0 }}>
-                  <h3 className="subsection-title">Closest Structural Reference Paragraphs</h3>
-                  <p className="muted" style={{ fontSize: "0.76rem", marginTop: 0 }}>
-                    Ranked by cadence, punctuation, and function-word geometry (not topic overlap).
-                  </p>
-                  {structuralMatches.length === 0 ? (
-                    <p className="muted">No reference paragraphs available to match.</p>
-                  ) : (
-                    structuralMatches.map((m) => (
-                      <div
-                        key={m.id}
-                        style={{
-                          border: "1px solid var(--border)",
-                          borderRadius: "4px",
-                          padding: "0.55rem",
-                          marginBottom: "0.5rem",
-                          background: "var(--bg-card)",
+                    <div className="sample-strip-actions">
+                      <input
+                        ref={fileInputRef}
+                        id="sample-file-input"
+                        type="file"
+                        multiple
+                        accept=".txt,.md,.markdown,.docx,.pdf"
+                        className="sr-only"
+                        aria-label="Add writing sample files"
+                        onChange={(e) => {
+                          void handleFilesSelected(e.target.files);
+                          e.target.value = "";
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={isExtracting}
+                        onClick={() => fileInputRef.current?.click()}
+                      >
+                        {isExtracting ? "Reading…" : "Add files"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        aria-expanded={showPasteDrawer}
+                        onClick={() => {
+                          setShowPasteDrawer((v) => !v);
+                          setShowSamplesDrawer(false);
                         }}
                       >
-                        <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.78rem", marginBottom: "0.25rem" }}>
-                          <strong>{m.docTitle}</strong>
-                          <span className="mono">dist {m.distance} · {m.role}</span>
-                        </div>
-                        <div className="muted" style={{ fontSize: "0.77rem" }}>
-                          • {m.reasons[0]}
-                          <br />• {m.reasons[1]}
-                        </div>
-                        {m.text ? (
-                          <details style={{ marginTop: "0.3rem", fontSize: "0.8rem" }}>
-                            <summary style={{ cursor: "pointer", color: "var(--accent)" }}>View reference paragraph</summary>
-                            <p className="prose-text" style={{ fontSize: "0.85rem", margin: "0.3rem 0 0 0" }}>
-                              {m.text}
-                            </p>
-                          </details>
-                        ) : (
-                          <div className="muted" style={{ fontSize: "0.74rem", marginTop: "0.25rem" }}>
-                            {m.snippetUnavailableReason}
-                          </div>
-                        )}
+                        Paste a sample
+                      </button>
+                      {(documents.length > 0 || rejectedFiles.length > 0) && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-subtle"
+                          aria-expanded={showSamplesDrawer}
+                          onClick={() => {
+                            setShowSamplesDrawer((v) => !v);
+                            setShowPasteDrawer(false);
+                          }}
+                        >
+                          {showSamplesDrawer ? "Hide" : "Details"}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Optional inline Paste a sample drawer */}
+                  {showPasteDrawer && (
+                    <div className="inline-drawer" aria-label="Paste a writing sample">
+                      <div className="field-group">
+                        <label className="field-label" htmlFor="paste-sample-title">
+                          Sample title (optional)
+                        </label>
+                        <input
+                          id="paste-sample-title"
+                          type="text"
+                          className="field-input"
+                          placeholder="e.g., Lab report or essay"
+                          value={pasteTitle}
+                          onChange={(e) => setPasteTitle(e.target.value)}
+                        />
                       </div>
-                    ))
+                      <div className="field-group">
+                        <label className="field-label" htmlFor="paste-sample-body">
+                          Your writing
+                        </label>
+                        <textarea
+                          id="paste-sample-body"
+                          className="field-textarea"
+                          rows={5}
+                          placeholder="Paste a paragraph or essay you wrote…"
+                          value={pasteBody}
+                          onChange={(e) => setPasteBody(e.target.value)}
+                        />
+                      </div>
+                      <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          onClick={handleAddPastedSample}
+                        >
+                          Add sample
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-subtle"
+                          onClick={() => setShowPasteDrawer(false)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
                   )}
-                </div>
-              </aside>
-            </div>
-          </section>
-        )}
 
-        {/* ================= TAB 3: BLUEPRINT & REWRITE LOOP ================= */}
-        {activeTab === "workflow" && (
-          <section aria-labelledby="tab-workflow">
-            <div className="two-col">
-              {/* Step 1: Structured Task Brief */}
-              <div className="card">
-                <div className="card-header">
-                  <h2 className="section-title">1. Task Brief &amp; Required Substance</h2>
-                  <select
-                    aria-label="Goal type"
-                    style={{ width: "auto" }}
-                    value={brief.goalType}
-                    onChange={(e) => setBrief({ ...brief, goalType: e.target.value as GoalType })}
-                  >
-                    <option value="motivation-letter">Motivation Letter</option>
-                    <option value="essay">Essay</option>
-                    <option value="email">Email</option>
-                    <option value="report">Technical Report</option>
-                    <option value="custom">Custom</option>
-                  </select>
-                </div>
+                  {/* Optional sample details & extraction diagnostics drawer */}
+                  {showSamplesDrawer && (
+                    <div className="inline-drawer" aria-label="Writing sample details">
+                      <div className="sheet-header" style={{ marginBottom: "0.4rem" }}>
+                        <span className="strip-label">
+                          Loaded samples ({documents.length}) · {profile.totalWords.toLocaleString()} words
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-subtle"
+                          onClick={() => setShowSamplesDrawer(false)}
+                        >
+                          Done
+                        </button>
+                      </div>
 
-                <div className="field-row">
-                  <label className="field-label" htmlFor="brief-title">Title</label>
-                  <input
-                    id="brief-title"
-                    type="text"
-                    value={brief.title}
-                    onChange={(e) => setBrief({ ...brief, title: e.target.value })}
-                  />
-                </div>
-                <div className="field-row">
-                  <label className="field-label" htmlFor="brief-task">Task &amp; Goal</label>
-                  <input
-                    id="brief-task"
-                    type="text"
-                    value={brief.task}
-                    onChange={(e) => setBrief({ ...brief, task: e.target.value })}
-                  />
-                </div>
-                <div className="two-col">
-                  <div className="field-row">
-                    <label className="field-label" htmlFor="brief-audience">Audience</label>
-                    <input
-                      id="brief-audience"
-                      type="text"
-                      value={brief.audience}
-                      onChange={(e) => setBrief({ ...brief, audience: e.target.value })}
-                    />
-                  </div>
-                  <div className="field-row">
-                    <label className="field-label" htmlFor="brief-register">Target Register</label>
-                    <input
-                      id="brief-register"
-                      type="text"
-                      value={brief.targetRegister}
-                      onChange={(e) => setBrief({ ...brief, targetRegister: e.target.value })}
-                    />
-                  </div>
-                </div>
-                <div className="two-col">
-                  <div className="field-row">
-                    <label className="field-label" htmlFor="brief-minw">Min Words</label>
-                    <input
-                      id="brief-minw"
-                      type="number"
-                      value={brief.targetWordRange[0]}
-                      onChange={(e) =>
-                        setBrief({
-                          ...brief,
-                          targetWordRange: [Number(e.target.value) || 100, brief.targetWordRange[1]],
-                        })
-                      }
-                    />
-                  </div>
-                  <div className="field-row">
-                    <label className="field-label" htmlFor="brief-maxw">Max Words</label>
-                    <input
-                      id="brief-maxw"
-                      type="number"
-                      value={brief.targetWordRange[1]}
-                      onChange={(e) =>
-                        setBrief({
-                          ...brief,
-                          targetWordRange: [brief.targetWordRange[0], Number(e.target.value) || 500],
-                        })
-                      }
-                    />
-                  </div>
-                </div>
+                      {rejectedFiles.length > 0 && (
+                        <div className="banner banner-danger" role="alert" style={{ marginBottom: "0.6rem" }}>
+                          <strong>Could not read {rejectedFiles.length} file(s):</strong>{" "}
+                          {rejectedFiles.map((r) => `${r.fileName} (${r.error})`).join("; ")}.{" "}
+                          <button
+                            type="button"
+                            className="btn-inline"
+                            onClick={() => setRejectedFiles([])}
+                          >
+                            Dismiss
+                          </button>
+                        </div>
+                      )}
 
-                <h3 className="subsection-title" style={{ marginTop: "0.5rem" }}>
-                  Verifiable Facts &amp; Evidence ({brief.requiredFacts.length})
-                </h3>
-                <ul style={{ margin: "0 0 0.65rem 0", paddingLeft: "1.1rem", fontSize: "0.84rem" }}>
-                  {brief.requiredFacts.map((f) => (
-                    <li key={f.id} style={{ marginBottom: "0.3rem" }}>
-                      <strong>[{f.category}]</strong> {f.label}{" "}
-                      <span className="mono muted">({f.mustInclude.join(", ")})</span>{" "}
+                      {documents.length === 0 ? (
+                        <p className="muted" style={{ margin: "0.3rem 0", fontSize: "0.84rem" }}>
+                          No writing samples added yet.
+                        </p>
+                      ) : (
+                        <div className="sample-list">
+                          {documents.map((doc) => {
+                            const sum = profile.documents.find((d) => d.id === doc.id);
+                            return (
+                              <div key={doc.id} className="sample-item">
+                                <div className="sample-item-head">
+                                  <div>
+                                    <span className="sample-item-title">{doc.title}</span>{" "}
+                                    {sum && (
+                                      <span className="mono muted" style={{ fontSize: "0.76rem" }}>
+                                        ({sum.wordCount} words · {sum.sentenceCount} sentences)
+                                      </span>
+                                    )}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm btn-subtle"
+                                    aria-label={`Remove ${doc.title}`}
+                                    onClick={() => handleRemoveSample(doc.id)}
+                                  >
+                                    Remove
+                                  </button>
+                                </div>
+                                {doc.warnings && doc.warnings.length > 0 && (
+                                  <p className="muted" style={{ fontSize: "0.78rem", margin: "0.35rem 0 0" }}>
+                                    {doc.warnings.join(" ")}
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* 2. Draft to rewrite editor */}
+                  <div className="draft-section">
+                    <div className="section-bar">
+                      <label htmlFor="draft-editor" className="strip-label">
+                        Draft to rewrite
+                      </label>
+                      <span className="mono muted" style={{ fontSize: "0.78rem" }}>
+                        {isDemoMode ? "Example draft · " : ""}
+                        {draftWordCount} {draftWordCount === 1 ? "word" : "words"}
+                      </span>
+                    </div>
+                    <textarea
+                      id="draft-editor"
+                      className="draft-textarea"
+                      placeholder="Paste the text you want to rewrite…"
+                      value={draftText}
+                      onChange={(e) => setDraftText(e.target.value)}
+                    />
+                  </div>
+
+                  {/* 3. Primary action footer */}
+                  <div className="workspace-footer">
+                    <div className="footer-hint">
+                      {profile.documentCount === 0
+                        ? "Add 1–2 writing samples above to measure your rhythm locally."
+                        : !draftText.trim()
+                          ? `Voice profile ready (${profile.totalWords.toLocaleString()} words). Paste a draft to rewrite.`
+                          : `Voice profile measured locally (${profile.documentCount} sample${
+                              profile.documentCount === 1 ? "" : "s"
+                            }, median ${Math.round(profile.cadence.median)}w/sentence).`}
+                    </div>
+
+                    <div className="footer-actions">
+                      {rewrittenText.trim() && (
+                        <button
+                          type="button"
+                          className="btn btn-subtle"
+                          onClick={() => {
+                            setWorkspaceMode("result");
+                            focusResultHeading();
+                          }}
+                        >
+                          View last rewrite
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={!canRewrite || isRunningRewrite}
+                        onClick={handlePrimaryRewriteClick}
+                      >
+                        {isRunningRewrite ? "Rewriting…" : "Rewrite in my voice"}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 4. In-workspace Loading / Error / Manual & Provider sheet (inputs stay accessible above) */}
+                  {isRunningRewrite && progress && (
+                    <div className="workspace-sheet" role="status" aria-live="polite">
+                      <div className="sheet-header">
+                        <h2 className="sheet-title">{progress.message}</h2>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => abortRunningRewrite(true)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                      <div className="progress-track" aria-hidden="true">
+                        <div
+                          className="progress-fill"
+                          style={{ width: `${progress.percent ?? 55}%` }}
+                        />
+                      </div>
+                      <p className="muted" style={{ margin: 0, fontSize: "0.8rem" }}>
+                        Your original draft stays safe while Prosegrain rewrites and checks key facts.
+                      </p>
+                    </div>
+                  )}
+
+                  {rewriteError && !isRunningRewrite && (
+                    <div className="workspace-sheet" role="alert">
+                      <div className="banner banner-danger">
+                        <strong>Could not complete rewrite:</strong> {rewriteError}
+                      </div>
+                      <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.65rem", flexWrap: "wrap" }}>
+                        {lastRunSourceRef.current && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-primary"
+                            onClick={() => {
+                              if (lastRunSourceRef.current) {
+                                void executeAdapterRewrite(lastRunSourceRef.current);
+                              }
+                            }}
+                          >
+                            Retry
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => {
+                            setRewriteError(null);
+                            setAssistTab("manual");
+                            setShowRewriteSheet(true);
+                          }}
+                        >
+                          Use copy &amp; paste instead
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-subtle"
+                          onClick={() => setRewriteError(null)}
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {showRewriteSheet && !isRunningRewrite && rewritePromptPkg && (
+                    <div className="workspace-sheet" aria-label="Rewrite options">
+                      <div className="sheet-header">
+                        <h2 className="sheet-title">Rewrite with your voice profile</h2>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-subtle"
+                          onClick={() => setShowRewriteSheet(false)}
+                        >
+                          Close
+                        </button>
+                      </div>
+
+                      <div className="mode-tabs" role="group" aria-label="Rewrite method">
+                        <button
+                          type="button"
+                          className="mode-pill"
+                          aria-pressed={assistTab === "manual"}
+                          onClick={() => setAssistTab("manual")}
+                        >
+                          Copy &amp; paste (no key needed)
+                        </button>
+                        <button
+                          type="button"
+                          className="mode-pill"
+                          aria-pressed={assistTab === "provider"}
+                          onClick={() => setAssistTab("provider")}
+                        >
+                          Connect API provider
+                        </button>
+                      </div>
+
+                      {assistTab === "manual" && (
+                        <div>
+                          <p className="muted" style={{ margin: "0 0 0.7rem", fontSize: "0.84rem" }}>
+                            {capability ? capability.summary : "Your style profile runs locally in your browser."}{" "}
+                            Copy the voice-guided prompt into your preferred AI chat, then paste the rewritten draft below so Prosegrain can verify every fact.
+                          </p>
+
+                          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginBottom: "0.75rem" }}>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-primary"
+                              onClick={() =>
+                                void copyToClipboard(rewritePromptPkg.copyablePrompt, "rewrite prompt")
+                              }
+                            >
+                              Copy rewrite prompt
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-subtle"
+                              aria-expanded={showPromptPreview}
+                              onClick={() => setShowPromptPreview((v) => !v)}
+                            >
+                              {showPromptPreview ? "Hide prompt" : "Inspect prompt"}
+                            </button>
+                          </div>
+
+                          {showPromptPreview && (
+                            <div className="field-group">
+                              <label className="sr-only" htmlFor="copyable-prompt-preview">
+                                Voice-guided rewrite prompt
+                              </label>
+                              <textarea
+                                id="copyable-prompt-preview"
+                                className="code-area"
+                                rows={7}
+                                readOnly
+                                value={rewritePromptPkg.copyablePrompt}
+                              />
+                            </div>
+                          )}
+
+                          <div className="field-group">
+                            <label className="field-label" htmlFor="manual-rewrite-input">
+                              Paste rewritten draft
+                            </label>
+                            <textarea
+                              id="manual-rewrite-input"
+                              className="field-textarea"
+                              rows={5}
+                              placeholder="Paste the rewritten draft here to compare and verify facts…"
+                              value={manualPasteDraft}
+                              onChange={(e) => setManualPasteDraft(e.target.value)}
+                            />
+                          </div>
+
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-primary"
+                            disabled={!manualPasteDraft.trim()}
+                            onClick={handleApplyManualRewrite}
+                          >
+                            Verify &amp; view rewrite
+                          </button>
+                        </div>
+                      )}
+
+                      {assistTab === "provider" && (
+                        <div>
+                          <p className="muted" style={{ margin: "0 0 0.7rem", fontSize: "0.84rem" }}>
+                            Optional: connect an OpenAI-compatible chat completions endpoint. Your API key stays in memory only (never stored in browser storage, URLs, or logs).
+                          </p>
+                          <div className="two-col" style={{ marginBottom: "0.6rem" }}>
+                            <div className="field-group" style={{ marginBottom: 0 }}>
+                              <label className="field-label" htmlFor="provider-endpoint">
+                                Endpoint URL
+                              </label>
+                              <input
+                                id="provider-endpoint"
+                                type="url"
+                                className="field-input"
+                                placeholder="https://api.openai.com/v1/chat/completions"
+                                value={providerConfig.endpointUrl}
+                                onChange={(e) =>
+                                  setProviderConfig((prev) => ({
+                                    ...prev,
+                                    endpointUrl: e.target.value,
+                                  }))
+                                }
+                              />
+                            </div>
+                            <div className="field-group" style={{ marginBottom: 0 }}>
+                              <label className="field-label" htmlFor="provider-model">
+                                Model name
+                              </label>
+                              <input
+                                id="provider-model"
+                                type="text"
+                                className="field-input"
+                                placeholder="e.g., gpt-4o-mini"
+                                value={providerConfig.model}
+                                onChange={(e) =>
+                                  setProviderConfig((prev) => ({ ...prev, model: e.target.value }))
+                                }
+                              />
+                            </div>
+                          </div>
+                          <div className="field-group">
+                            <label className="field-label" htmlFor="provider-key">
+                              API key (memory only, optional for local endpoints)
+                            </label>
+                            <input
+                              id="provider-key"
+                              type="password"
+                              autoComplete="off"
+                              className="field-input"
+                              placeholder="sk-…"
+                              value={providerConfig.apiKey}
+                              onChange={(e) =>
+                                setProviderConfig((prev) => ({ ...prev, apiKey: e.target.value }))
+                              }
+                            />
+                          </div>
+
+                          <div style={{ marginBottom: "0.6rem" }}>
+                            <button
+                              type="button"
+                              className="btn-inline"
+                              aria-expanded={showPayloadPreview}
+                              onClick={() => setShowPayloadPreview((v) => !v)}
+                            >
+                              {showPayloadPreview
+                                ? "Hide exact text leaving your device"
+                                : "Preview exact text leaving your device"}
+                            </button>
+                            {showPayloadPreview && (
+                              <textarea
+                                aria-label="Exact payload sent to provider"
+                                className="code-area"
+                                rows={6}
+                                readOnly
+                                style={{ marginTop: "0.4rem" }}
+                                value={rewritePromptPkg.copyablePrompt}
+                              />
+                            )}
+                          </div>
+
+                          <label
+                            style={{
+                              display: "flex",
+                              alignItems: "flex-start",
+                              gap: "0.45rem",
+                              fontSize: "0.82rem",
+                              marginBottom: "0.75rem",
+                              cursor: "pointer",
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={providerConsent}
+                              onChange={(e) => setProviderConsent(e.target.checked)}
+                            />
+                            <span>
+                              I understand this sends my draft and measured style guidance to the endpoint above.
+                            </span>
+                          </label>
+
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-primary"
+                            disabled={
+                              !providerConsent ||
+                              !providerConfig.endpointUrl.trim() ||
+                              !providerConfig.model.trim()
+                            }
+                            onClick={() => void executeAdapterRewrite("provider")}
+                          >
+                            Rewrite with provider
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
+              ) : (
+                /* ========== RESULT VIEW (REUSES SAME WORKSPACE) ========== */
+                <>
+                  <div className="result-header">
+                    <h2
+                      ref={resultHeadingRef}
+                      tabIndex={-1}
+                      className="result-title"
+                    >
+                      Your rewrite
+                    </h2>
+
+                    <div className="result-actions">
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        onClick={() => void copyToClipboard(rewrittenText, "rewrite")}
+                      >
+                        Copy rewrite
+                      </button>
                       <button
                         type="button"
                         className="btn btn-sm"
-                        style={{ padding: "0.08rem 0.35rem", marginLeft: "0.25rem" }}
-                        onClick={() =>
-                          setBrief({
-                            ...brief,
-                            requiredFacts: brief.requiredFacts.filter((x) => x.id !== f.id),
-                          })
-                        }
+                        aria-pressed={showOriginalCompare}
+                        onClick={() => {
+                          setShowOriginalCompare((v) => {
+                            const next = !v;
+                            setMobilePane(next ? "original" : "rewrite");
+                            return next;
+                          });
+                        }}
                       >
-                        ×
+                        {showOriginalCompare ? "Hide original" : "View original"}
                       </button>
-                    </li>
-                  ))}
-                </ul>
-
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr auto auto", gap: "0.4rem" }}>
-                  <input
-                    type="text"
-                    placeholder="Fact description"
-                    aria-label="New fact description"
-                    value={newFactLabel}
-                    onChange={(e) => setNewFactLabel(e.target.value)}
-                  />
-                  <input
-                    type="text"
-                    placeholder="Required tokens (comma-sep)"
-                    aria-label="Required verifiable tokens"
-                    value={newFactTokens}
-                    onChange={(e) => setNewFactTokens(e.target.value)}
-                  />
-                  <select
-                    aria-label="Fact category"
-                    value={newFactCat}
-                    onChange={(e) => setNewFactCat(e.target.value as FactRequirement["category"])}
-                  >
-                    <option value="accomplishment">accomplishment</option>
-                    <option value="metric">metric</option>
-                    <option value="entity">entity</option>
-                    <option value="qualifier">qualifier</option>
-                    <option value="fit">fit</option>
-                  </select>
-                  <button type="button" className="btn btn-sm" onClick={handleAddFact}>
-                    Add
-                  </button>
-                </div>
-              </div>
-
-              {/* Step 2: Copyable Task + Voice-Clone Blueprint */}
-              <div className="card">
-                <div className="card-header">
-                  <h2 className="section-title">2. Task + Voice-Clone Blueprint</h2>
-                  <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => void copyToClipboard(blueprint.markdown, "Task + Voice-Clone Blueprint")}
-                    >
-                      Copy Blueprint
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => {
-                        downloadTextFile("prosegrain-blueprint.md", blueprint.markdown, "text/markdown");
-                        notify("Downloaded prosegrain-blueprint.md.");
-                      }}
-                    >
-                      Download .md
-                    </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-subtle"
+                        onClick={() => setWorkspaceMode("input")}
+                      >
+                        Edit inputs
+                      </button>
+                    </div>
                   </div>
-                </div>
 
-                <label style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem", fontSize: "0.82rem", marginBottom: "0.55rem", cursor: "pointer" }}>
-                  <input
-                    type="checkbox"
-                    checked={includeExamplesInExport}
-                    onChange={(e) => setIncludeExamplesInExport(e.target.checked)}
-                  />
-                  Include {approvedExemplarIds.length} explicitly opted-in raw structural excerpt(s) (default: abstract patterns only)
-                </label>
-
-                {blueprint.openFactQuestions.length > 0 && (
-                  <div className="notice notice-warn">
-                    <strong>Open Fact Questions (never invented from style samples):</strong>
-                    <ul style={{ margin: "0.3rem 0 0 1.1rem", padding: 0 }}>
-                      {blueprint.openFactQuestions.map((q, i) => (
-                        <li key={i}>{q}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
-                <label className="sr-only" htmlFor="blueprint-preview">
-                  Generated Task + Voice-Clone Blueprint Markdown
-                </label>
-                <textarea
-                  id="blueprint-preview"
-                  className="code-preview"
-                  readOnly
-                  value={blueprint.markdown}
-                />
-              </div>
-            </div>
-
-            {/* Step 3: Paste-Back Draft, Separate Quality Gate & Surgical Instructions */}
-            <div className="card">
-              <div className="card-header">
-                <div>
-                  <h2 className="section-title">3. Paste-Back Draft · Independent Quality Gate &amp; Surgical Instructions</h2>
-                  <div className="muted">
-                    Paste the draft produced from your Blueprint. Substance checks and stylometric instructions stay strictly separate.
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={() => void copyToClipboard(refinementPlan.markdown, "Surgical Revision Instructions")}
-                >
-                  Copy Rewrite Instructions
-                </button>
-              </div>
-
-              <div className="two-col">
-                <div>
-                  <label className="field-label" htmlFor="loop-draft">
-                    Current Draft (synced with Audit tab)
-                  </label>
-                  <textarea
-                    id="loop-draft"
-                    className="prose-editor"
-                    value={draftInput}
-                    onChange={(e) => setDraftInput(e.target.value)}
-                  />
-                </div>
-
-                <div className="card card-white" style={{ marginBottom: 0 }}>
-                  <div className="card-header" style={{ marginBottom: "0.4rem" }}>
-                    <h3 className="subsection-title" style={{ marginBottom: 0 }}>
-                      Independent Quality Gate
-                    </h3>
-                    <span
-                      className={
-                        refinementPlan.qualityGate.automatedStatus === "pass"
-                          ? "badge badge-ok"
-                          : "badge badge-danger"
-                      }
-                    >
-                      Automated: {refinementPlan.qualityGate.automatedStatus.toUpperCase()}
-                    </span>
-                  </div>
-                  <p className="muted" style={{ fontSize: "0.8rem", marginTop: 0 }}>
-                    {refinementPlan.qualityGate.verdictExplanation}
-                  </p>
-                  <ul style={{ margin: "0 0 0.65rem 0", paddingLeft: "1.1rem", fontSize: "0.83rem" }}>
-                    {refinementPlan.qualityGate.factChecks.map((fc) => (
-                      <li key={fc.factId}>
-                        <span className={fc.preserved ? "badge badge-ok" : "badge badge-danger"}>
-                          {fc.preserved ? "KEPT" : "MISSING"}
-                        </span>{" "}
-                        {fc.label}
-                        {!fc.preserved && (
-                          <span className="mono" style={{ color: "var(--danger)" }}>
-                            {" "}
-                            (missing: {fc.missingTerms.join(", ")})
-                          </span>
+                  {/* Reviewable substance-loss block banner (never silently replaces facts) */}
+                  {verification && verification.blockSilentReplace && !substanceWarningDismissed && (
+                    <div className="verification-bar is-blocked" role="alert">
+                      <div style={{ flex: "1 1 320px" }}>
+                        <strong>Hold on — check before using this rewrite.</strong>{" "}
+                        {verification.summary}
+                      </div>
+                      <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap" }}>
+                        {lastRunSourceRef.current && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-primary"
+                            onClick={() => {
+                              if (lastRunSourceRef.current) {
+                                void executeAdapterRewrite(lastRunSourceRef.current);
+                              }
+                            }}
+                          >
+                            Retry rewrite
+                          </button>
                         )}
-                      </li>
-                    ))}
-                  </ul>
-                  <h4 className="subsection-title">Human Substance Checklist (Manual Judgment)</h4>
-                  <div style={{ display: "flex", flexDirection: "column", gap: "0.3rem", fontSize: "0.82rem" }}>
-                    {refinementPlan.qualityGate.humanChecklist.map((hc) => (
-                      <label key={hc.id} style={{ display: "flex", gap: "0.45rem", cursor: "pointer" }}>
-                        <input
-                          type="checkbox"
-                          checked={Boolean(humanChecks[hc.id])}
-                          onChange={(e) =>
-                            setHumanChecks((prev) => ({ ...prev, [hc.id]: e.target.checked }))
-                          }
-                        />
-                        <span>
-                          <strong>{hc.criterion}:</strong> {hc.prompt}
-                        </span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              <div style={{ marginTop: "0.85rem" }}>
-                <h3 className="subsection-title">
-                  Prioritized Surgical Rewrite Instructions ({refinementPlan.instructions.length})
-                </h3>
-                {refinementPlan.instructions.length === 0 ? (
-                  <p className="muted">No material sentence deviations detected.</p>
-                ) : (
-                  <div className="two-col">
-                    {refinementPlan.instructions.map((inst) => (
-                      <div key={inst.id} className="card card-white" style={{ marginBottom: 0 }}>
-                        <div className="card-header" style={{ marginBottom: "0.35rem" }}>
-                          <span className={severityBadgeClass(inst.severity)}>
-                            #{inst.priority} · Sentence {inst.sentenceIndex + 1} · {inst.severity}
-                          </span>
-                          <span className="mono muted" style={{ fontSize: "0.73rem" }}>
-                            span {inst.start}..{inst.end}
-                          </span>
-                        </div>
-                        <p className="prose-text" style={{ fontSize: "0.88rem", margin: "0 0 0.4rem 0" }}>
-                          &ldquo;{inst.originalText}&rdquo;
-                        </p>
-                        <div style={{ fontSize: "0.82rem" }}>
-                          <strong>Why:</strong> {inst.reason}
-                          <br />
-                          <strong>Edit target:</strong> {inst.targetStyleChange}
-                          <br />
-                          <strong>Keep intact:</strong> {inst.contentInvariants.join("; ")}
-                          {inst.keepVerbatim.length > 0 && (
-                            <>
-                              {" "}
-                              <span className="mono badge badge-ok">
-                                verbatim: {inst.keepVerbatim.join(", ")}
-                              </span>
-                            </>
-                          )}
-                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => {
+                            setShowOriginalCompare(true);
+                            setMobilePane("original");
+                          }}
+                        >
+                          Compare with original
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-subtle"
+                          onClick={() => setSubstanceWarningDismissed(true)}
+                        >
+                          Keep anyway
+                        </button>
                       </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Step 4: Revised Draft & Before/After Quality-Gated Review */}
-            <div className="card">
-              <div className="card-header">
-                <div>
-                  <h2 className="section-title">4. Revised Draft &amp; Before / After Verification</h2>
-                  <div className="muted">
-                    Compares like-for-like feature coverage AND enforces zero substance regression.
-                  </div>
-                </div>
-                <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => setRevisedDraft(SYNTHETIC_TWO_DOC_DEMO.faithfulDraft)}
-                  >
-                    Load Faithful Revision
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-danger"
-                    onClick={() => setRevisedDraft(SYNTHETIC_TWO_DOC_DEMO.substanceDropCandidate)}
-                  >
-                    Test Substance-Drop Rejection
-                  </button>
-                </div>
-              </div>
-
-              <div className="field-row">
-                <label className="field-label" htmlFor="revised-draft-editor">
-                  Candidate Revised Draft
-                </label>
-                <textarea
-                  id="revised-draft-editor"
-                  className="prose-editor"
-                  value={revisedDraft}
-                  onChange={(e) => setRevisedDraft(e.target.value)}
-                />
-              </div>
-
-              <div
-                className={
-                  revisionComparison.recommendation === "reject-substance-loss"
-                    ? "notice notice-danger"
-                    : revisionComparison.recommendation === "accept"
-                      ? "notice notice-ok"
-                      : "notice notice-warn"
-                }
-                role="status"
-              >
-                <strong>Verdict: {revisionComparison.recommendation.toUpperCase()}</strong> —{" "}
-                {revisionComparison.rationale}
-              </div>
-
-              <div className="metric-strip">
-                <div className="metric-box">
-                  <div className="metric-label">Alignment (Before → After)</div>
-                  <div className="metric-value">
-                    {revisionComparison.beforeAudit.alignmentIndex ?? "—"} →{" "}
-                    {revisionComparison.afterAudit.alignmentIndex ?? "—"}
-                  </div>
-                  <div className="metric-sub">
-                    Δ {revisionComparison.alignmentDelta !== null ? `${revisionComparison.alignmentDelta >= 0 ? "+" : ""}${revisionComparison.alignmentDelta}` : "n/a"}
-                  </div>
-                </div>
-                <div className="metric-box">
-                  <div className="metric-label">Comparable Raw Distance</div>
-                  <div className="metric-value">
-                    {revisionComparison.comparableDistanceBefore ?? "—"} →{" "}
-                    {revisionComparison.comparableDistanceAfter ?? "—"}
-                  </div>
-                  <div className="metric-sub">
-                    Across {revisionComparison.commonFamilies.length} shared families
-                  </div>
-                </div>
-                <div className="metric-box">
-                  <div className="metric-label">Facts Preserved</div>
-                  <div className="metric-value">
-                    {revisionComparison.afterQuality?.preservedFactsCount ?? 0}/
-                    {revisionComparison.afterQuality?.totalFactsCount ?? 0}
-                  </div>
-                  <div className="metric-sub">
-                    Dropped: {revisionComparison.droppedFacts.length}
-                  </div>
-                </div>
-                <div className="metric-box">
-                  <div className="metric-label">Editorial Clichés</div>
-                  <div className="metric-value">
-                    {revisionComparison.beforeAudit.clicheFlags.length} →{" "}
-                    {revisionComparison.afterAudit.clicheFlags.length}
-                  </div>
-                  <div className="metric-sub">Sentence similarity {revisionComparison.diff.sentenceSimilarityPct}%</div>
-                </div>
-              </div>
-
-              <div style={{ display: "flex", gap: "0.6rem", flexWrap: "wrap" }}>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={revisionComparison.recommendation === "reject-substance-loss"}
-                  onClick={() => {
-                    setDraftInput(revisedDraft);
-                    setDebouncedDraft(revisedDraft);
-                    notify("Accepted revised draft as active draft.");
-                  }}
-                >
-                  Accept Revision
-                </button>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => {
-                    setRevisedDraft(draftInput);
-                    notify("Reverted candidate to prior draft.");
-                  }}
-                >
-                  Revert to Prior Draft
-                </button>
-              </div>
-            </div>
-          </section>
-        )}
-
-        {/* ================= TAB 4: DIFF, FEEDBACK & SPEC EXPORT ================= */}
-        {activeTab === "export" && (
-          <section aria-labelledby="tab-export">
-            <div className="two-col">
-              {/* Sentence Diff & Aggregate Preference Learning */}
-              <div className="card">
-                <h2 className="section-title" style={{ marginBottom: "0.4rem" }}>
-                  Edit Diff &amp; Source-Safe Preference Learning
-                </h2>
-                <p className="muted" style={{ marginTop: 0 }}>
-                  Compares Active Draft vs. Revised Draft. Confirmed stylistic edits add only clamped numeric deltas
-                  to a separate feedback profile (zero raw text, zero paths). Baseline corpus is never overwritten.
-                </p>
-
-                <div className="metric-strip">
-                  <div className="metric-box">
-                    <div className="metric-label">Sentence Similarity</div>
-                    <div className="metric-value">{editDiff.sentenceSimilarityPct}%</div>
-                    <div className="metric-sub">{editDiff.changedBlocks} change block(s)</div>
-                  </div>
-                  <div className="metric-box">
-                    <div className="metric-label">Mean Sent Len Δ</div>
-                    <div className="metric-value">
-                      {editDiff.styleShifts.meanSentenceLenDelta >= 0 ? "+" : ""}
-                      {editDiff.styleShifts.meanSentenceLenDelta}w
                     </div>
-                    <div className="metric-sub">Cliché Δ {editDiff.styleShifts.clicheCountDelta}</div>
-                  </div>
-                  <div className="metric-box">
-                    <div className="metric-label">Feedback Samples</div>
-                    <div className="metric-value">
-                      {feedbackProfile?.sampleCount ?? 0}/{feedbackProfile?.minSamplesToApply ?? 3}
-                    </div>
-                    <div className="metric-sub">
-                      Shrinkage n/(n+{feedbackProfile?.shrinkageK ?? 5})
-                    </div>
-                  </div>
-                </div>
-
-                <div className="card card-white">
-                  <label style={{ display: "flex", gap: "0.5rem", alignItems: "center", fontSize: "0.85rem", marginBottom: "0.6rem", cursor: "pointer" }}>
-                    <input
-                      type="checkbox"
-                      checked={confirmStyleOnly}
-                      onChange={(e) => setConfirmStyleOnly(e.target.checked)}
-                    />
-                    Confirm this edit pair reflects a stylistic preference (not a factual correction)
-                  </label>
-                  <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap" }}>
-                    <button type="button" className="btn btn-primary btn-sm" onClick={handleRecordFeedback}>
-                      Record Aggregate Style Delta
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={!feedbackProfile}
-                      onClick={() => {
-                        if (!feedbackProfile) return;
-                        downloadTextFile(
-                          "prosegrain-feedback.safe.json",
-                          JSON.stringify(feedbackProfile, null, 2) + "\n",
-                          "application/json"
-                        );
-                        notify("Downloaded source-safe feedback JSON.");
-                      }}
-                    >
-                      Export Feedback JSON
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={!feedbackProfile}
-                      onClick={() => {
-                        setFeedbackProfile(null);
-                        notify("Reset feedback profile.");
-                      }}
-                    >
-                      Reset Feedback
-                    </button>
-                  </div>
-                  {feedbackProfile && (
-                    <label style={{ display: "flex", gap: "0.45rem", alignItems: "center", fontSize: "0.8rem", marginTop: "0.55rem" }}>
-                      <input
-                        type="checkbox"
-                        checked={applyFeedbackInAudit}
-                        onChange={(e) => setApplyFeedbackInAudit(e.target.checked)}
-                      />
-                      Apply shrunk feedback adjustments during Audit (activates at ≥{feedbackProfile.minSamplesToApply} pairs)
-                    </label>
                   )}
-                </div>
 
-                <h3 className="subsection-title">Sentence Alignment Blocks</h3>
-                <div style={{ maxHeight: "340px", overflowY: "auto" }}>
-                  {editDiff.blocks.map((b, idx) => (
-                    <div key={idx} className={`diff-block diff-${b.action}`}>
-                      <div className="mono" style={{ fontSize: "0.72rem", fontWeight: 700, marginBottom: "0.2rem" }}>
-                        {b.action.toUpperCase()}
+                  <div className="result-body">
+                    {showOriginalCompare && (
+                      <div className="mobile-pane-switch" role="group" aria-label="Compare drafts">
+                        <button
+                          type="button"
+                          className="mode-pill"
+                          aria-pressed={mobilePane === "rewrite"}
+                          onClick={() => setMobilePane("rewrite")}
+                        >
+                          Your rewrite
+                        </button>
+                        <button
+                          type="button"
+                          className="mode-pill"
+                          aria-pressed={mobilePane === "original"}
+                          onClick={() => setMobilePane("original")}
+                        >
+                          Original draft
+                        </button>
                       </div>
-                      {b.beforeSentences.length > 0 && b.action !== "equal" && (
-                        <div style={{ color: "var(--danger)" }}>− {b.beforeSentences.join(" ")}</div>
-                      )}
-                      {b.afterSentences.length > 0 && b.action !== "equal" && (
-                        <div style={{ color: "var(--ok)" }}>+ {b.afterSentences.join(" ")}</div>
-                      )}
-                      {b.action === "equal" && <div>{b.beforeSentences.join(" ")}</div>}
-                    </div>
-                  ))}
-                </div>
-              </div>
+                    )}
 
-              {/* Voice Spec Export */}
-              <div className="card">
-                <div className="card-header">
-                  <div>
-                    <h2 className="section-title">Voice Specification Export</h2>
-                    <div className="muted">
-                      Source-safe by default: excludes raw text, filenames, rare topic n-grams, and any evasion instructions.
-                    </div>
+                    {showOriginalCompare ? (
+                      <div className="result-compare-grid" data-mobile-pane={mobilePane}>
+                        <div className="prose-pane prose-pane-rewrite">
+                          <div className="prose-pane-label">Your rewrite</div>
+                          <p className="prose-output" data-testid="rewrite-output">
+                            {rewrittenText}
+                          </p>
+                        </div>
+                        <div className="prose-pane prose-pane-original">
+                          <div className="prose-pane-label">Original draft</div>
+                          <p className="prose-original" data-testid="original-draft-view">
+                            {draftText}
+                          </p>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="prose-output" data-testid="rewrite-output">
+                        {rewrittenText}
+                      </p>
+                    )}
                   </div>
-                  <span className={voiceSpec.sourceSafe ? "badge badge-ok" : "badge badge-warn"}>
-                    {voiceSpec.sourceSafe ? "Source-Safe" : "Includes Opt-In Excerpts"}
-                  </span>
-                </div>
 
-                <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap", marginBottom: "0.7rem" }}>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={() => void copyToClipboard(voiceSpec.markdown, "Voice Spec Markdown")}
-                  >
-                    Copy Voice Spec (.md)
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => {
-                      downloadTextFile("prosegrain-voice-spec.md", voiceSpec.markdown, "text/markdown");
-                      notify("Downloaded prosegrain-voice-spec.md.");
-                    }}
-                  >
-                    Download .md
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => {
-                      downloadTextFile(
-                        "prosegrain-voice-spec.json",
-                        JSON.stringify(voiceSpec.json, null, 2) + "\n",
-                        "application/json"
-                      );
-                      notify("Downloaded prosegrain-voice-spec.json.");
-                    }}
-                  >
-                    Download .json
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => {
-                      downloadTextFile(
-                        "prosegrain-profile.safe.json",
-                        JSON.stringify(toSourceSafeProfile(profile), null, 2) + "\n",
-                        "application/json"
-                      );
-                      notify("Downloaded source-safe profile JSON (no raw text).");
-                    }}
-                  >
-                    Download Safe Profile
-                  </button>
-                </div>
-
-                <label className="sr-only" htmlFor="voice-spec-preview">
-                  Voice Specification Markdown
-                </label>
-                <textarea
-                  id="voice-spec-preview"
-                  className="code-preview"
-                  style={{ minHeight: "420px" }}
-                  readOnly
-                  value={voiceSpec.markdown}
-                />
-              </div>
-            </div>
-          </section>
+                  {verification && (
+                    <div
+                      className={`verification-bar ${
+                        verification.blockSilentReplace
+                          ? "is-blocked"
+                          : verification.status === "accept"
+                            ? "is-ok"
+                            : "is-mixed"
+                      }`}
+                    >
+                      <span>
+                        {verification.summary}
+                        {rewriteEngineLabel ? (
+                          <span className="muted"> · {rewriteEngineLabel}</span>
+                        ) : null}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn-inline"
+                        onClick={() => setPageView("analysis")}
+                      >
+                        Inspect in Analysis
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+          </main>
         )}
-      </main>
 
-      {toast && (
-        <div className="status-toast" role="status" aria-live="polite">
-          {toast}
-        </div>
-      )}
-    </div>
+        {statusMessage && (
+          <div className="status-toast" role="status" aria-live="polite">
+            {statusMessage}
+          </div>
+        )}
+      </div>
+    </>
   );
 }

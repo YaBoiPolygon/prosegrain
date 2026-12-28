@@ -7,24 +7,29 @@ import {
   buildBlueprint,
   buildProfile,
   buildRefinementPlan,
+  buildRewritePrompt,
   burrowsDelta,
   burstinessIndex,
   coefficientOfVariation,
   compareRevisions,
   computeMTLD,
   cosineDelta,
+  detectDraftPurpose,
   diffEdits,
   evaluateQualityGate,
   exportVoiceSpec,
+  extractDraftInvariants,
   jensenShannonDistance,
   jensenShannonDivergence,
   matchParagraphs,
   rocAuc,
   runBoundedRefinement,
+  sanitizeRewriteOutput,
   segmentDocument,
   toSourceSafeProfile,
   updateFeedbackProfile,
   validateProfile,
+  verifyRewriteCandidate,
   wasserstein1,
 } from "./index.js";
 import { extractDocumentFromBytes } from "./extract/index.js";
@@ -540,4 +545,51 @@ describe("robustness perturbations & language/length limits", () => {
     assert.notEqual(nonLatinReport.alignmentStatus, "calibrated");
   });
 });
+
+describe("voice-guided rewrite prompt & substance-preserving verification", () => {
+  it("extracts numbers, percentages, dates, URLs, entities, and qualifiers and blocks candidates that drop them", () => {
+    const profile = buildProfile(SYNTHETIC_TWO_DOC_DEMO.documents, { includeText: true });
+    const draft =
+      "We cut p99 latency by 78% without adding a second thread, keeping a 6% trade-off documented at https://example.org/trace (2027) for Open Distributed Systems Fellowship.";
+
+    assert.equal(detectDraftPurpose(draft), "application");
+    const invs = extractDraftInvariants(draft);
+    const values = invs.map((i) => i.value.toLowerCase());
+    assert.ok(values.includes("78%"));
+    assert.ok(values.includes("p99"));
+    assert.ok(values.includes("6%"));
+    assert.ok(values.includes("2027"));
+    assert.ok(values.some((v) => v.includes("https://example.org/trace")));
+    assert.ok(values.some((v) => v.includes("without")));
+    assert.ok(values.some((v) => v.includes("trade-off")));
+
+    const promptPkg = buildRewritePrompt(draft, profile, { compact: true });
+    assert.match(promptPkg.systemMessage, /Preserve every factual claim/i);
+    assert.match(promptPkg.userMessage, /<<<DRAFT>>>/);
+    assert.match(promptPkg.userMessage, /<<<STYLE_SAMPLE_DATA>>>/);
+    assert.ok(promptPkg.strongTraits.length > 0);
+
+    // Candidate that drops a number (78%) and a qualifier (without) MUST be blocked from silent replacement
+    const droppedNumberAndQualifier =
+      "We greatly reduced p99 latency while keeping a 6% trade-off documented at https://example.org/trace (2027) for Open Distributed Systems Fellowship.";
+    const blocked = verifyRewriteCandidate(draft, droppedNumberAndQualifier, profile);
+    assert.equal(blocked.status, "review-substance-loss");
+    assert.equal(blocked.blockSilentReplace, true);
+    assert.ok(blocked.missingCriticalInvariants.some((m) => m.value === "78%"));
+    assert.ok(blocked.missingCriticalInvariants.some((m) => m.value.toLowerCase() === "without"));
+
+    // Faithful candidate preserving numbers, qualifiers, links, and entities passes without blocking
+    const faithful =
+      "Our change cut p99 latency by 78% without adding another thread. We logged the 6% trade-off at https://example.org/trace (2027) for the Open Distributed Systems Fellowship.";
+    const passed = verifyRewriteCandidate(draft, faithful, profile);
+    assert.equal(passed.blockSilentReplace, false);
+    assert.equal(passed.missingCriticalInvariants.length, 0);
+  });
+
+  it("sanitizes fenced or prefaced model outputs cleanly", () => {
+    const raw = "Here is your rewritten draft:\n\n```text\nShort sentences land cleanly.\n```";
+    assert.equal(sanitizeRewriteOutput(raw), "Short sentences land cleanly.");
+  });
+});
+
 

@@ -13,11 +13,7 @@ export function CadenceOverlayChart({
   referenceLabel?: string;
 }) {
   const [showTable, setShowTable] = useState(false);
-  const maxVal = Math.max(
-    0.25,
-    ...reference.lengthBins,
-    ...draft.lengthBins
-  );
+  const maxVal = Math.max(0.25, ...reference.lengthBins, ...draft.lengthBins);
 
   const width = 560;
   const height = 195;
@@ -31,13 +27,13 @@ export function CadenceOverlayChart({
   const barW = Math.max(8, groupW * 0.34);
 
   return (
-    <div className="card card-white">
-      <div className="card-header">
+    <div className="panel-card">
+      <div className="panel-header">
         <div>
           <h3 className="subsection-title" style={{ marginBottom: 2 }}>
             Sentence-Length Cadence Overlay (Shared Axes)
           </h3>
-          <div className="muted" style={{ fontSize: "0.78rem" }}>
+          <div className="muted" style={{ fontSize: "0.8rem" }}>
             {referenceLabel} median <strong className="mono">{reference.median}w</strong> vs. Draft median{" "}
             <strong className="mono">{draft.median}w</strong>
           </div>
@@ -59,22 +55,21 @@ export function CadenceOverlayChart({
         aria-label={`Sentence length distribution comparing reference (median ${reference.median} words) and draft (median ${draft.median} words)`}
       >
         <title>Reference vs Draft Sentence Length Cadence Histogram</title>
-        <line x1={padL} y1={padT + plotH} x2={width - padR} y2={padT + plotH} stroke="#BDB3A0" />
-        <line x1={padL} y1={padT} x2={padL} y2={padT + plotH} stroke="#BDB3A0" />
-        <text x={padL - 6} y={padT + 8} textAnchor="end" fontSize="10" fill="#565148" fontFamily="ui-monospace, monospace">
+        <line x1={padL} y1={padT + plotH} x2={width - padR} y2={padT + plotH} stroke="#2b3a52" />
+        <line x1={padL} y1={padT} x2={padL} y2={padT + plotH} stroke="#2b3a52" />
+        <text x={padL - 6} y={padT + 8} textAnchor="end" fontSize="10" fill="#95a9c2" fontFamily="ui-monospace, monospace">
           {Math.round(maxVal * 100)}%
         </text>
-        <text x={padL - 6} y={padT + plotH} textAnchor="end" fontSize="10" fill="#565148" fontFamily="ui-monospace, monospace">
+        <text x={padL - 6} y={padT + plotH} textAnchor="end" fontSize="10" fill="#95a9c2" fontFamily="ui-monospace, monospace">
           0%
         </text>
 
-        {/* Legend */}
-        <rect x={padL + 8} y={6} width={10} height={10} rx={2} fill="#1F4E5F" />
-        <text x={padL + 22} y={14} fontSize="10.5" fill="#1A1917">
+        <rect x={padL + 8} y={6} width={10} height={10} rx={2} fill="#8ecae6" />
+        <text x={padL + 22} y={14} fontSize="10.5" fill="#e4edf7">
           Reference ({reference.sentenceCount} sents)
         </text>
-        <rect x={padL + 178} y={6} width={10} height={10} rx={2} fill="#C6632B" />
-        <text x={padL + 192} y={14} fontSize="10.5" fill="#1A1917">
+        <rect x={padL + 178} y={6} width={10} height={10} rx={2} fill="#e59a54" />
+        <text x={padL + 192} y={14} fontSize="10.5" fill="#e4edf7">
           Draft ({draft.sentenceCount} sents)
         </text>
 
@@ -91,7 +86,7 @@ export function CadenceOverlayChart({
                 y={padT + plotH - refH}
                 width={barW}
                 height={Math.max(1, refH)}
-                fill="#1F4E5F"
+                fill="#8ecae6"
                 rx={1.5}
               />
               <rect
@@ -99,7 +94,7 @@ export function CadenceOverlayChart({
                 y={padT + plotH - draftH}
                 width={barW}
                 height={Math.max(1, draftH)}
-                fill="#C6632B"
+                fill="#e59a54"
                 rx={1.5}
               />
               <text
@@ -107,7 +102,7 @@ export function CadenceOverlayChart({
                 y={padT + plotH + 16}
                 textAnchor="middle"
                 fontSize="10"
-                fill="#565148"
+                fill="#95a9c2"
                 fontFamily="ui-monospace, monospace"
               >
                 {label}
@@ -175,13 +170,13 @@ export function FeatureZChart({
   const height = Math.max(90, top + available.length * rowH + 28);
 
   return (
-    <div className="card card-white">
-      <div className="card-header">
+    <div className="panel-card">
+      <div className="panel-header">
         <div>
           <h3 className="subsection-title" style={{ marginBottom: 2 }}>
             Signed Feature Drift (Diverging Robust Z-Scores)
           </h3>
-          <div className="muted" style={{ fontSize: "0.78rem" }}>
+          <div className="muted" style={{ fontSize: "0.8rem" }}>
             Coverage <strong className="mono">{Math.round(coverage * 100)}%</strong> · Reference{" "}
             <strong className="mono">{referenceDocs}</strong> doc(s),{" "}
             <strong className="mono">{referenceWords.toLocaleString()}</strong> words · Capped at ±4.0z
@@ -207,18 +202,17 @@ export function FeatureZChart({
           aria-label={`Diverging z-score chart for ${available.length} available stylometric features`}
         >
           <title>Signed Feature Z-Score Drift Bars</title>
-          {/* Zero reference line and +/-2 guide lines */}
-          <line x1={midX} y1={top - 6} x2={midX} y2={height - 20} stroke="#1A1917" strokeWidth="1.2" />
-          <line x1={midX - halfW * 0.5} y1={top - 6} x2={midX - halfW * 0.5} y2={height - 20} stroke="#DFD7C8" strokeDasharray="3,3" />
-          <line x1={midX + halfW * 0.5} y1={top - 6} x2={midX + halfW * 0.5} y2={height - 20} stroke="#DFD7C8" strokeDasharray="3,3" />
+          <line x1={midX} y1={top - 6} x2={midX} y2={height - 20} stroke="#6d839f" strokeWidth="1.2" />
+          <line x1={midX - halfW * 0.5} y1={top - 6} x2={midX - halfW * 0.5} y2={height - 20} stroke="#233148" strokeDasharray="3,3" />
+          <line x1={midX + halfW * 0.5} y1={top - 6} x2={midX + halfW * 0.5} y2={height - 20} stroke="#233148" strokeDasharray="3,3" />
 
-          <text x={left} y={height - 6} fontSize="10" fill="#565148" fontFamily="ui-monospace, monospace">
+          <text x={left} y={height - 6} fontSize="10" fill="#95a9c2" fontFamily="ui-monospace, monospace">
             −4.0z
           </text>
-          <text x={midX} y={height - 6} textAnchor="middle" fontSize="10" fill="#1A1917" fontFamily="ui-monospace, monospace">
+          <text x={midX} y={height - 6} textAnchor="middle" fontSize="10" fill="#e4edf7" fontFamily="ui-monospace, monospace">
             0.0 (ref)
           </text>
-          <text x={right} y={height - 6} textAnchor="end" fontSize="10" fill="#565148" fontFamily="ui-monospace, monospace">
+          <text x={right} y={height - 6} textAnchor="end" fontSize="10" fill="#95a9c2" fontFamily="ui-monospace, monospace">
             +4.0z
           </text>
 
@@ -228,10 +222,10 @@ export function FeatureZChart({
             const barLen = (Math.min(Math.abs(z), 4) / 4) * halfW;
             const x = z >= 0 ? midX : midX - barLen;
             const fill =
-              Math.abs(z) >= 2.0 ? "#A92B2B" : Math.abs(z) >= 1.1 ? "#C6632B" : "#1F4E5F";
+              Math.abs(z) >= 2.0 ? "#e26d6d" : Math.abs(z) >= 1.1 ? "#e59a54" : "#8ecae6";
             return (
               <g key={d.key}>
-                <text x={left - 8} y={y + 14} textAnchor="end" fontSize="11" fill="#1A1917">
+                <text x={left - 8} y={y + 14} textAnchor="end" fontSize="11" fill="#d5e1ee">
                   {d.label}
                 </text>
                 <rect x={x} y={y + 4} width={Math.max(2, barLen)} height={14} rx={2} fill={fill} />
@@ -240,7 +234,7 @@ export function FeatureZChart({
                   y={y + 14}
                   fontSize="10.5"
                   fontFamily="ui-monospace, monospace"
-                  fill="#1A1917"
+                  fill="#d5e1ee"
                 >
                   {z >= 0 ? `+${z.toFixed(2)}z` : `${z.toFixed(2)}z`}
                 </text>

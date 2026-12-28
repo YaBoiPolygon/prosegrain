@@ -10,4 +10,5 @@ export * from "./diff.js";
 export * from "./spec.js";
 export * from "./workflow.js";
 export * from "./runner.js";
+export * from "./rewrite.js";
 export * from "./demos.js";
