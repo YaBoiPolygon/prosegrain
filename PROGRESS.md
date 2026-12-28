@@ -62,6 +62,17 @@
 - [x] Integrated lazily-loaded ES module Web Worker (`apps/studio/src/workers/localRewrite.worker.ts`) using pinned `@huggingface/transformers@3.8.1` (zero initial bundle bytes, zero fetches prior to explicit user opt-in, Apache-2.0 disclosure, live progress, immediate terminate-on-Cancel, zero user text in model asset fetches) alongside honest **Copy rewrite prompt / Paste rewritten draft** fallback and optional **BYOK OpenAI-compatible provider** (memory-only API key, payload preview, explicit consent checkbox).
 - [x] **Milestone 3:** Updated `DECISIONS.md`, `PROGRESS.md`, `README.md`, `THIRD_PARTY_NOTICES.md`, visual assets (`studio-intake.png`, `studio-filled.png`, `studio-result-desktop.png`, `studio-compare-desktop.png`, `studio-analysis-desktop.png`, `studio-mobile.png`, `social-preview.png`), verified full suite + live GitHub Pages deployment at `https://yaboipolygon.github.io/prosegrain/`.
 
+### Phase 6: Paper at the Edge of a Pool (Studio remake, ADR-013 to 015)
+- [x] Removed the Hide grid button and the midnight theme. New type, palette and layout with a static poster (`DECISIONS.md` ADR-013, mockups in `docs/design/`).
+- [x] Interactive water in three.js (`apps/studio/src/pool/`): 171 KB gzip, loaded in idle time after first paint, plus a 32 KB baked type block, 26 KB of textures and 45 KB of posters.
+- [x] Analysis rewritten as a report: verdict, up to five findings, marked-up draft, numbers behind disclosures.
+- [x] Measured on this laptop (i5-4300U, HD 4400, Chromium 159, 1280x800) with `scripts/measure_pool.mjs`. **The machine was busy with other work (load average 19 to 21 on 4 threads), so an idle machine should do better:**
+  - Pool: 27.5 and 21.6 frames per second in two runs (capped at 30).
+  - Key press to paint, median / 95th percentile: 72 / 144 ms with the pointer over the pool, 64 / 104 ms with the pool resting, 72 / 208 ms with it off. Before the first key stopped the water, the first figure was 120 / 208 ms.
+  - Under heavier load (25 and up) the watchdog settled on a still frame, as intended. It tries again after 20 s, at most twice.
+- The Blender bake (512 px, 20 samples) runs with `tools/blender/type_block.py`; posters are rephotographed with `tools/pool-posters.mjs`.
+- `npm run verify:studio` now needs a real GPU. Set `VERIFY_NO_GPU=1` to check the poster fallback without one.
+
 ## Tested Commands
 - `npm run typecheck` (all 4 workspaces)
 - `npm run build` (`@prosegrain/core`, `@prosegrain/cli`, `@prosegrain/mcp`, `@prosegrain/studio`)

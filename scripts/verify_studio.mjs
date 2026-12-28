@@ -704,6 +704,11 @@ async function main() {
       await expectState("resting", "two seconds into a focused field");
       await pool.mouse.move(1100, 420);
       await expectState("moving", "when the pointer moves again");
+      await pool.keyboard.press("e");
+      if ((await state()) !== "resting") throw new Error("The first key must stop the water");
+      await pool.waitForTimeout(1600);
+      await pool.mouse.move(1000, 480);
+      await expectState("moving", "when the pointer moves after writing");
       await pool.emulateMedia({ reducedMotion: "reduce" });
       await expectState("still", "under prefers-reduced-motion");
       await pool.emulateMedia({ reducedMotion: "no-preference" });

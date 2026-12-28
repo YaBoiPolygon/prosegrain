@@ -6,6 +6,7 @@ import posterTall from "./assets/poster-tall.webp";
 const WIDE = "(min-width: 1000px)";
 /** A text field in use, or nobody at the pointer: let the water settle. */
 const FIELD_QUIET_MS = 2000;
+const KEY_QUIET_MS = 1500;
 const IDLE_MS = 60_000;
 const RETRY_MS = 20_000;
 
@@ -33,7 +34,7 @@ export function PoolBackdrop({ paused, finished, block }: { paused: boolean; fin
     let gone = false;
     let onScreen = true;
     let lastMove = performance.now();
-    let lastKey = 0;
+    let lastKey = -Infinity;
     let from: { x: number; y: number } | null = null;
     let timer = 0;
     let retry = 0;
@@ -65,6 +66,7 @@ export function PoolBackdrop({ paused, finished, block }: { paused: boolean; fin
     updateRef.current = update;
 
     const onMove = (e: PointerEvent) => {
+      if (performance.now() - lastKey < KEY_QUIET_MS && isField(document.activeElement)) return;
       const resting = performance.now() - lastMove > FIELD_QUIET_MS;
       lastMove = performance.now();
       if (resting || canvas.dataset.state !== "moving") update();
@@ -86,13 +88,13 @@ export function PoolBackdrop({ paused, finished, block }: { paused: boolean; fin
       update();
       scene?.stroke(x, y, x + 1, y, 0.045);
     };
-    const onInput = () => {
-      const now = performance.now();
-      if (now - lastKey < 160 || !wide.matches) return;
-      lastKey = now;
-      const x = lipRef.current!.offsetLeft + 26;
-      const y = canvas.clientHeight * (0.4 + Math.random() * 0.4);
-      scene?.stroke(x, y, x, y + 30, 0.007);
+    /** Writing gets the whole machine: the first key stops the water. */
+    const onKey = () => {
+      lastKey = performance.now();
+      if (!isField(document.activeElement) || canvas.dataset.state !== "moving") return;
+      lastMove = -Infinity;
+      scene?.halt();
+      update();
     };
     const passive = { passive: true } as const;
     const resize = new ResizeObserver(place);
@@ -127,7 +129,7 @@ export function PoolBackdrop({ paused, finished, block }: { paused: boolean; fin
       seen.observe(canvas);
       window.addEventListener("pointermove", onMove, passive);
       window.addEventListener("pointerdown", onDown, passive);
-      window.addEventListener("input", onInput, passive);
+      window.addEventListener("keydown", onKey, passive);
       window.addEventListener("focusin", update, passive);
       document.addEventListener("visibilitychange", update);
       still.addEventListener("change", update);
@@ -150,7 +152,7 @@ export function PoolBackdrop({ paused, finished, block }: { paused: boolean; fin
       seen.disconnect();
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerdown", onDown);
-      window.removeEventListener("input", onInput);
+      window.removeEventListener("keydown", onKey);
       window.removeEventListener("focusin", update);
       document.removeEventListener("visibilitychange", update);
       still.removeEventListener("change", update);

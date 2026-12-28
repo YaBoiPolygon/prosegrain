@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Frame rate of the pool and typing delay with the pool moving, resting and off (reduced motion).
+ * Frame rate of the pool and typing delay with the pointer moving over the pool, with the pool resting, and with it off (reduced motion).
  * Usage: CHROMIUM_PATH=... node scripts/measure_pool.mjs <studio url>   (about 40 s; needs a real GPU)
  * Typing delay is Event Timing: from the key press to the next painted frame, in 8 ms steps.
  */
@@ -52,9 +52,9 @@ for (let i = 0; i < 40; i++) {
 }
 const t1 = await live.evaluate(() => [performance.now(), window.frames]);
 console.log("pool frames per second", (((t1[1] - t0[1]) * 1000) / (t1[0] - t0[0])).toFixed(1), "state", await live.getAttribute(".pool canvas", "data-state"));
-console.log("typing, pool moving ", await type(live, true));
-console.log("typing, pool resting", await type(live, false));
+console.log("typing, pointer moving", await type(live, true));
+console.log("typing, pool resting  ", await type(live, false));
 await live.close();
 const off = await open("reduce");
-console.log("typing, pool off    ", await type(off, true));
+console.log("typing, pool off      ", await type(off, true));
 await browser.close();
