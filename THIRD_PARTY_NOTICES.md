@@ -8,6 +8,11 @@ Runtime dependencies included in builds:
 - **Mammoth** (`mammoth`) — BSD-2-Clause License (Michael Williamson) — used strictly for local raw-text DOCX extraction (`extractRawText`), without HTML rendering or external resource loading.
 - **PDF.js** (`pdfjs-dist`) — Apache License 2.0 (Mozilla Foundation) — bundled locally with its worker script for offline text-based PDF extraction; no CDN or remote worker is loaded.
 - **Model Context Protocol TypeScript SDK** (`@modelcontextprotocol/sdk`) & **Zod** (`zod`) — MIT License — used exclusively by the optional local stdio server (`@prosegrain/mcp`) for JSON-RPC transport and input schema validation.
+- **Transformers.js** (`@huggingface/transformers@3.8.1`) — Apache License 2.0 (Hugging Face) & **ONNX Runtime Web** (`onnxruntime-web`) — MIT License (Microsoft) — lazily bundled inside an opt-in Web Worker (`localRewrite.worker.ts`) for optional in-browser rewriting. Zero runtime or weight bytes download on initial load.
+
+Optional opt-in browser-local model weights (downloaded directly from Hugging Face Hub into browser cache only after explicit user consent; never shipped inside this repository):
+- **`onnx-community/Qwen2.5-0.5B-Instruct`** (base `Qwen/Qwen2.5-0.5B-Instruct`, ONNX `q4f16`, ~467 MB) — Apache License 2.0 (WebGPU default).
+- **`HuggingFaceTB/SmolLM2-360M-Instruct`** (ONNX `int8`, ~350 MB) — Apache License 2.0 (CPU/WebAssembly fallback).
 
 ## Fonts & Assets
 Prosegrain Studio uses only local system typography stacks (`Georgia`, `Iowan Old Style`, `Palatino Linotype`, `ui-sans-serif`, `ui-monospace`). Zero hosted web fonts, external icon CDNs, or analytics scripts are loaded.

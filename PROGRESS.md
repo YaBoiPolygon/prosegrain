@@ -53,20 +53,28 @@
 ### Phase 4: Visual Assets, Clean-Clone Verification & Privacy Audit
 - [x] Real Playwright screenshots (`studio-intake.png`, `studio-audit-desktop.png`, `studio-workflow.png`, `studio-mobile.png`), workflow demo GIF (`prosegrain-demo.gif`), and 1280×640 social preview (`social-preview.png`) visually inspected
 - [x] Fresh clean clone from `https://github.com/YaBoiPolygon/prosegrain.git` verified (`npm ci`, `typecheck`, `build`, `test`, `bench`, `verify:math`)
-- [x] Privacy firewall audit (`node scripts/privacy_audit.mjs`): PASSED across 76 repository files (0 home paths, 0 tokens, 0 private references)
+- [x] Privacy firewall audit (`node scripts/privacy_audit.mjs`): PASSED across repository files (0 home paths, 0 tokens, 0 private references)
+
+### Phase 5: Single-Screen Studio Redesign & Opt-In Browser-Local Generation (v0.2 Studio)
+- [x] **Milestone 1 (`6271a2b`):** Redesigned Studio into one calm ink-black/midnight writing surface (`Make this draft / sound like you.`) with pristine empty start, understated `Try an example` (explicit Example mode), compact 4-format sample strip (`.txt`, `.md`, `.docx`, `.pdf` + `Paste a sample`), generous `Draft to rewrite` editor, `Rewrite in my voice` CTA, same-surface `Your rewrite` (`Copy rewrite`, `View original`, `Edit inputs`), Canvas 2D shallow-ripple perspective water grid (DPR/FPS capped, pauses on hidden tab & generation, honors `prefers-reduced-motion: reduce`, toggleable via `Hide grid`), and full secondary `Analysis` view (`← Back to editor`).
+- [x] **Voice-Guided Prompting & Substance-Preserving Verifier (`packages/core/src/rewrite.ts`):** Automatic invariant extraction (numbers, percentages, multipliers, dates, URLs, citations, quotes, named entities, qualifiers), evidence-weighted two-document forensic guidance, sanitizer for small-model preambles/sentinels, and fail-closed `verifyRewriteCandidate()` that blocks silent replacement whenever facts or qualifiers drop.
+- [x] **Milestone 2 (`825c275`):** Hardware & local-model compatibility spike on Intel i5-4300U / HD 4400 / 8 GB RAM (`navigator.gpu.requestAdapter() === null` on Haswell Linux; measured `onnx-community/Qwen2.5-0.5B-Instruct` `q4f16` 467.3 MB, 73.4s cold / 11.48s warm, 1.1–2.0 GB RSS, 172.2s CPU gen; measured `HuggingFaceTB/SmolLM2-360M-Instruct` `int8` 349.7 MB, 38.9s cold / 4.25s warm, 0.9–1.5 GB RSS, 70.9s Concise Technical [median 28w→14w] vs 74.0s Formal Literary [median 28w→24w]).
+- [x] Integrated lazily-loaded ES module Web Worker (`apps/studio/src/workers/localRewrite.worker.ts`) using pinned `@huggingface/transformers@3.8.1` (zero initial bundle bytes, zero fetches prior to explicit user opt-in, Apache-2.0 disclosure, live progress, immediate terminate-on-Cancel, zero user text in model asset fetches) alongside honest **Copy rewrite prompt / Paste rewritten draft** fallback and optional **BYOK OpenAI-compatible provider** (memory-only API key, payload preview, explicit consent checkbox).
+- [x] **Milestone 3:** Updated `DECISIONS.md`, `PROGRESS.md`, `README.md`, `THIRD_PARTY_NOTICES.md`, visual assets (`studio-intake.png`, `studio-filled.png`, `studio-result-desktop.png`, `studio-compare-desktop.png`, `studio-analysis-desktop.png`, `studio-mobile.png`, `social-preview.png`), verified full suite + live GitHub Pages deployment at `https://yaboipolygon.github.io/prosegrain/`.
 
 ## Tested Commands
 - `npm run typecheck` (all 4 workspaces)
 - `npm run build` (`@prosegrain/core`, `@prosegrain/cli`, `@prosegrain/mcp`, `@prosegrain/studio`)
-- `npm test` (20/20 tests: 17 core + 2 CLI + 1 MCP stdio integration)
+- `npm test` (22/22 tests: 19 core + 2 CLI + 1 MCP stdio integration)
 - `npm run bench` (offline benchmark + SVG figure generation)
 - `npm run verify:math` (Python independent cross-check)
-- `npm run verify:studio` (headless Chromium verification at `/prosegrain/`, 4-format upload, offline mode, GIF & social preview)
+- `npm run verify:studio` (headless Chromium verification at `/prosegrain/`: pristine empty start, 4-format upload, opt-in local worker asset-privacy & fallback, BYOK mock provider consent/memory-only key, cancellation, substance-drop block, contrasting voices, Analysis Node/Chromium parity, offline mode, 390px & 200% zoom reflow, reduced motion, Hide grid, social preview)
 - `node scripts/privacy_audit.mjs`
 
 ## Known Limits & Outstanding Items
 - **Language scope:** English prose v1 (function-word vocabulary `en-fw-80-v1` and cliché list are English-only; non-Latin / very short texts degrade honestly to `unavailable` / `provisional`).
 - **Two-document cross-genre uncertainty:** Two documents reveal within-work habits and LODO variance, not cross-genre stability; global alignment remains explicitly marked `provisional`.
 - **Corpus size:** Offline literary pilot covers 6 independent 19th-century novels (2 authors × 3 works); window-level confidence intervals are intentionally omitted due to within-novel correlation.
-- **GitHub Social Preview upload:** `docs/assets/social-preview.png` (1280×640) is committed in the repo and still needs one-click upload in GitHub Repository Settings → General → Social preview (GitHub REST API does not support uploading social preview images programmatically).
-- **Live external LLM adapters:** Optional BYOK/CLI adapters for `runBoundedRefinement()` are intentionally left unconfigured/opt-in outside the zero-API Studio; only deterministic mock generators are verified in CI.
+- **Browser-local LLM hardware trade-off:** WebGPU-capable browsers run `Qwen2.5-0.5B-Instruct` (`q4f16`, ~467 MB, Apache-2.0) on GPU; CPU-only / non-WebGPU browsers fall back to `SmolLM2-360M-Instruct` (`int8`, ~350 MB, Apache-2.0) which takes ~1–2 min and ~1.5 GB RAM on older CPUs (so non-WebGPU devices default the rewrite sheet to **Copy & paste** with an explicit CPU warning).
+- **GitHub Social Preview upload:** `docs/assets/social-preview.png` (1280×640) is committed in the repo and can be uploaded in GitHub Repository Settings → General → Social preview.
+

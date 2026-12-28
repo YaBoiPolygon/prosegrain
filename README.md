@@ -1,22 +1,25 @@
 # Prosegrain
 
-**A transparent, local-first computational stylometry and personal voice alignment workbench — zero API keys, zero server uploads, identical deterministic TypeScript math across CLI, Node library, and browser Studio.**
+**Make any draft sound like you — local-first voice measurement, fact-preserving rewriting, and transparent computational stylometry across browser Studio, CLI, Node library, and stdio MCP server.**
 
 [**Launch Live Studio →**](https://yaboipolygon.github.io/prosegrain/) · [Methodology & Math](docs/METHODS.md) · [Architecture](docs/ARCHITECTURE.md) · [Empirical Benchmark Report](bench/REPORT.md) · [Engineering Decisions](DECISIONS.md)
 
-![Prosegrain Studio — Draft Audit & Sentence Drift Heatmap](docs/assets/studio-audit-desktop.png)
+![Prosegrain Studio — Single-Screen Voice Rewrite Workspace](docs/assets/studio-intake.png)
 
 > **Not an "AI detector" black box.** Prosegrain never outputs an authorship probability or AI-misconduct score. Every number is an auditable statistical distance (Burrows' & Cosine Delta, 1D Wasserstein-1 cadence distance, base-2 Jensen–Shannon distance, bidirectional MTLD @ 0.72, punctuation & connector rates) measuring alignment against *your own* reference prose.
 
 ---
 
-## Live Workflow Walkthrough
+## Studio Workflow
 
-![Prosegrain End-to-End Workflow Demo](docs/assets/prosegrain-demo.gif)
+1. **Add your writing samples (`.txt`, `.md`, `.docx`, or text-based `.pdf`, or paste):** Extracted 100% locally in browser memory via Mammoth raw-text mode and bundled PDF.js with a local worker (zero CDN, zero upload). Two samples automatically enable two-document forensic profiling with equal document weighting, recurrent vs. single-document habit separation, and Leave-One-Document-Out (LODO) sensitivity checks.
+2. **Paste your draft and press `Rewrite in my voice`:** Choose your preferred rewrite path explicitly—no hidden telemetry, no silent prompt-copying, no preloaded demo clutter:
+   - **Run in browser (opt-in):** Runs a pinned Apache-2.0 ONNX model (`Qwen2.5-0.5B-Instruct` `q4f16` on WebGPU, or `SmolLM2-360M-Instruct` `int8` on CPU/WebAssembly) inside a lazily-loaded Web Worker (`@huggingface/transformers@3.8.1`). Zero model bytes load before opt-in, and zero user prose appears in model asset fetches.
+   - **Copy & paste (no key needed):** Copy the measured voice-guided rewrite prompt to your own AI chat and paste the rewritten draft back for local fact verification and side-by-side comparison.
+   - **Connect API provider (optional BYOK):** Connect an OpenAI-compatible endpoint with an in-memory-only API key (never stored in browser storage, URLs, or logs), exact outbound payload preview, and an explicit consent checkbox.
+3. **Fact-preserving verification & secondary `Analysis` view:** Every rewrite candidate is checked locally against the original draft's numbers, percentages, dates, URLs, named entities, and qualifiers—blocking silent replacement when substance drops. Open **Analysis** anytime for the full sentence-by-sentence drift heatmap, LODO diagnostics, Quality Gate, and source-safe profile import/export.
 
-1. **Drop your own writing (`.txt`, `.md`, `.docx`, or text-based `.pdf`):** Extract locally in browser memory via Mammoth raw-text mode and bundled PDF.js with a local worker (zero CDN, zero upload), edit the extracted preview, and build a personal fingerprint immediately.
-2. **Two documents are a first-class forensic corpus:** Upload just two essays (e.g., an Extended Essay and an Internal Assessment). Prosegrain weights both works equally, separates **recurrent habits** from **single-document habits**, runs **Leave-One-Document-Out (LODO)** sensitivity checks, estimates observed register ceilings, and keeps sample-count uncertainty explicit.
-3. **Quality-first voice alignment loop:** Turn a structured task brief (motivation letter, essay, email, or report) into a copyable **Task + Voice-Clone Blueprint** → paste back any draft → inspect the **sentence-by-sentence drift heatmap** and **independent Quality Gate** → copy span-addressed **Surgical Rewrite Instructions** → verify before/after revisions so style alignment **never deletes required facts, metrics, or qualifiers**.
+![Prosegrain Studio — Verified Rewrite & Secondary Analysis Workbench](docs/assets/studio-analysis-desktop.png)
 
 ---
 
