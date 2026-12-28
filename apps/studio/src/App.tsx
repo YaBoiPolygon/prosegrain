@@ -20,9 +20,11 @@ import { LOCAL_PDF_WORKER_SRC } from "./pdfWorker";
 import { WaterGridCanvas } from "./components/WaterGridCanvas";
 import { AnalysisView } from "./components/AnalysisView";
 import {
+  LocalRewriteWorkerClient,
   callOpenAiCompatibleProvider,
   detectBrowserInferenceCapabilities,
   runBoundedRewrite,
+  selectLocalModelForCapability,
   type BrowserInferenceCapability,
   type ProviderConfig,
   type RewriteProgress,
@@ -30,7 +32,7 @@ import {
 
 type PageView = "editor" | "analysis";
 type WorkspaceMode = "input" | "result";
-type AssistTab = "manual" | "provider";
+type AssistTab = "local" | "manual" | "provider";
 
 const EMPTY_BRIEF: TaskBrief = {
   title: "Draft rewrite",
@@ -81,9 +83,10 @@ export function App() {
   const [mobilePane, setMobilePane] = useState<"rewrite" | "original">("rewrite");
   const [substanceWarningDismissed, setSubstanceWarningDismissed] = useState(false);
 
-  // Inline rewrite sheet (manual prompt/paste-back + optional BYOK provider)
+  // Inline rewrite sheet (opt-in local browser model + manual prompt/paste-back + optional BYOK provider)
   const [showRewriteSheet, setShowRewriteSheet] = useState(false);
   const [assistTab, setAssistTab] = useState<AssistTab>("manual");
+  const [localModelLoaded, setLocalModelLoaded] = useState(false);
   const [manualPasteDraft, setManualPasteDraft] = useState("");
   const [showPromptPreview, setShowPromptPreview] = useState(false);
 
@@ -107,8 +110,9 @@ export function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const resultHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const localWorkerRef = useRef<LocalRewriteWorkerClient | null>(null);
   const runIdRef = useRef(0);
-  const lastRunSourceRef = useRef<"provider" | "test" | null>(null);
+  const lastRunSourceRef = useRef<"local" | "provider" | "test" | null>(null);
 
   const notify = (msg: string) => {
     setStatusMessage(msg);
@@ -124,10 +128,21 @@ export function App() {
   useEffect(() => {
     let active = true;
     void detectBrowserInferenceCapabilities().then((cap) => {
-      if (active) setCapability(cap);
+      if (!active) return;
+      setCapability(cap);
+      if (cap.webgpuAvailable) {
+        setAssistTab("local");
+      }
     });
     return () => {
       active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      localWorkerRef.current?.terminate();
+      localWorkerRef.current = null;
     };
   }, []);
 
@@ -302,6 +317,9 @@ export function App() {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
     }
+    if (wasRunning && lastRunSourceRef.current === "local") {
+      setLocalModelLoaded(false);
+    }
     runIdRef.current += 1;
     setIsRunningRewrite(false);
     setProgress(null);
@@ -332,8 +350,20 @@ export function App() {
     focusResultHeading();
   }
 
-  async function executeAdapterRewrite(source: "provider" | "test") {
+  const localModelSpec = useMemo(
+    () => selectLocalModelForCapability(capability),
+    [capability]
+  );
+
+  async function executeAdapterRewrite(source: "local" | "provider" | "test") {
     if (!canRewrite) return;
+
+    if (source === "local" && !localModelSpec) {
+      setRewriteError(
+        "Browser-local inference is unavailable in this environment. Use Copy & paste or connect an API provider instead."
+      );
+      return;
+    }
 
     abortRunningRewrite();
     const currentRunId = runIdRef.current;
@@ -347,21 +377,45 @@ export function App() {
     setProgress({ phase: "checking", message: "Preparing voice guidance…" });
 
     try {
+      const engineLabel =
+        source === "local"
+          ? `${localModelSpec!.label} (${localModelSpec!.device.toUpperCase()})`
+          : source === "provider"
+            ? providerConfig.model.trim() || "Configured provider"
+            : "Test adapter";
+
       const result = await runBoundedRewrite({
         draftText,
         profile,
         brief: activeBriefForChecks,
-        compactPrompt: false,
-        engineLabel: source === "provider" ? providerConfig.model.trim() || "Configured provider" : "Test adapter",
+        compactPrompt: source === "local",
+        maxAttempts: source === "local" && localModelSpec?.device === "wasm" ? 1 : 2,
+        engineLabel,
         signal: controller.signal,
         onProgress: (p) => {
           if (runIdRef.current === currentRunId) {
             setProgress(p);
           }
         },
-        generate: async (promptPkg, signal) => {
+        generate: async (promptPkg, signal, onProgress) => {
           if (source === "test" && typeof window.__PROSEGRAIN_TEST_REWRITER__ === "function") {
             return await window.__PROSEGRAIN_TEST_REWRITER__(promptPkg);
+          }
+          if (source === "local" && localModelSpec) {
+            if (!localWorkerRef.current) {
+              localWorkerRef.current = new LocalRewriteWorkerClient();
+            }
+            const raw = await localWorkerRef.current.run({
+              spec: localModelSpec,
+              prompt: promptPkg,
+              draftWordCount,
+              signal,
+              onProgress,
+            });
+            if (runIdRef.current === currentRunId) {
+              setLocalModelLoaded(true);
+            }
+            return raw;
           }
           return await callOpenAiCompatibleProvider(providerConfig, promptPkg, signal);
         },
@@ -397,6 +451,17 @@ export function App() {
     // If an explicit Playwright/CI test adapter is attached, run it directly
     if (typeof window.__PROSEGRAIN_TEST_REWRITER__ === "function") {
       void executeAdapterRewrite("test");
+      return;
+    }
+
+    // If user already opted into & loaded the local model in this session, run directly
+    if (
+      assistTab === "local" &&
+      localModelLoaded &&
+      localModelSpec &&
+      localWorkerRef.current?.isModelReady(localModelSpec)
+    ) {
+      void executeAdapterRewrite("local");
       return;
     }
 
@@ -897,6 +962,14 @@ export function App() {
                         <button
                           type="button"
                           className="mode-pill"
+                          aria-pressed={assistTab === "local"}
+                          onClick={() => setAssistTab("local")}
+                        >
+                          Run in browser (opt-in)
+                        </button>
+                        <button
+                          type="button"
+                          className="mode-pill"
                           aria-pressed={assistTab === "manual"}
                           onClick={() => setAssistTab("manual")}
                         >
@@ -912,10 +985,82 @@ export function App() {
                         </button>
                       </div>
 
+                      {assistTab === "local" && (
+                        <div data-testid="local-model-panel">
+                          {localModelSpec ? (
+                            <>
+                              <p className="muted" style={{ margin: "0 0 0.65rem", fontSize: "0.84rem" }}>
+                                Run an open-weight model inside a dedicated browser worker. Only static model files download once from Hugging Face Hub—your writing samples and draft never appear in any network request.
+                              </p>
+                              <div className="banner" style={{ marginBottom: "0.65rem" }}>
+                                <div>
+                                  <strong>{localModelSpec.label}</strong> ·{" "}
+                                  <span className="mono">{localModelSpec.license}</span> ·{" "}
+                                  <span className="mono">~{localModelSpec.approxDownloadMb} MB</span> one-time cache
+                                </div>
+                                <div className="muted" style={{ fontSize: "0.8rem", marginTop: "0.25rem" }}>
+                                  {localModelSpec.runtimeNote}
+                                </div>
+                              </div>
+
+                              {capability && !capability.webgpuAvailable && (
+                                <div className="banner banner-warn" style={{ marginBottom: "0.65rem" }}>
+                                  WebGPU is not available on this device. Running locally on CPU takes ~1–2 minutes and ~1.5 GB RAM; for faster rewrites on this machine, use{" "}
+                                  <button
+                                    type="button"
+                                    className="btn-inline"
+                                    onClick={() => setAssistTab("manual")}
+                                  >
+                                    Copy &amp; paste
+                                  </button>{" "}
+                                  or{" "}
+                                  <button
+                                    type="button"
+                                    className="btn-inline"
+                                    onClick={() => setAssistTab("provider")}
+                                  >
+                                    Connect API provider
+                                  </button>
+                                  .
+                                </div>
+                              )}
+
+                              <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-primary"
+                                  onClick={() => void executeAdapterRewrite("local")}
+                                >
+                                  {localModelLoaded
+                                    ? "Rewrite locally"
+                                    : `Download ~${localModelSpec.approxDownloadMb} MB & rewrite locally`}
+                                </button>
+                                {localModelLoaded && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm btn-subtle"
+                                    onClick={() => {
+                                      localWorkerRef.current?.terminate();
+                                      setLocalModelLoaded(false);
+                                      notify("Unloaded local model from worker memory.");
+                                    }}
+                                  >
+                                    Unload model
+                                  </button>
+                                )}
+                              </div>
+                            </>
+                          ) : (
+                            <div className="banner banner-warn">
+                              Browser-local inference is unavailable in this browser (requires Web Workers and WebGPU or WebAssembly). Use Copy &amp; paste or connect an API provider instead.
+                            </div>
+                          )}
+                        </div>
+                      )}
+
                       {assistTab === "manual" && (
                         <div>
                           <p className="muted" style={{ margin: "0 0 0.7rem", fontSize: "0.84rem" }}>
-                            {capability ? capability.summary : "Your style profile runs locally in your browser."}{" "}
                             Copy the voice-guided prompt into your preferred AI chat, then paste the rewritten draft below so Prosegrain can verify every fact.
                           </p>
 

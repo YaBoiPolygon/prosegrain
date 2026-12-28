@@ -586,9 +586,13 @@ describe("voice-guided rewrite prompt & substance-preserving verification", () =
     assert.equal(passed.missingCriticalInvariants.length, 0);
   });
 
-  it("sanitizes fenced or prefaced model outputs cleanly", () => {
+  it("sanitizes fenced, prefaced, or sentinel-wrapped model outputs cleanly", () => {
     const raw = "Here is your rewritten draft:\n\n```text\nShort sentences land cleanly.\n```";
     assert.equal(sanitizeRewriteOutput(raw), "Short sentences land cleanly.");
+
+    const smallModelRaw =
+      "Here's a rewritten version of the draft:\n\n<<<DRAFT_REWRITten>>>\nClear prose preserves every metric.\n<<<END_DRAFT>>>";
+    assert.equal(sanitizeRewriteOutput(smallModelRaw), "Clear prose preserves every metric.");
   });
 });
 

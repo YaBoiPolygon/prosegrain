@@ -499,13 +499,13 @@ export function sanitizeRewriteOutput(raw: string): string {
   let text = raw.trim();
   // Remove common single-line assistant preambles first
   text = text.replace(
-    /^(?:here(?:'s| is) (?:the |your )?(?:rewritten|revised) (?:draft|version|text)[^:\n]*:\s*\n+)/i,
+    /^(?:here(?:'s| is) (?:a |the |your )?(?:rewritten|revised) (?:draft|version|text)[^:\n]*:\s*\n+)/i,
     ""
   );
   // Remove leading/trailing markdown code fences
   text = text.replace(/^```(?:text|markdown|md)?\s*\n?/i, "").replace(/\n?```\s*$/i, "");
-  // Remove echoed delimiters if any
-  text = text.replace(/<<<(?:END_)?(?:DRAFT|STYLE_SAMPLE_DATA|REWRITE)>>>/g, "");
+  // Remove echoed sentinel delimiters if any (e.g., <<<DRAFT>>>, <<<DRAFT_REWRITED>>>)
+  text = text.replace(/<<<[a-z0-9_ -]{3,40}>>>/gi, "");
   return text.trim();
 }
 

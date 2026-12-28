@@ -7,6 +7,10 @@ import {
   type TaskBrief,
   type VoiceProfile,
 } from "@prosegrain/core";
+import type {
+  LocalWorkerOutgoing,
+  LocalWorkerRunRequest,
+} from "../workers/localRewrite.worker";
 
 export interface BrowserInferenceCapability {
   secureContext: boolean;
@@ -25,18 +29,39 @@ export interface LocalModelSpec {
   label: string;
   license: string;
   approxDownloadMb: number;
-  webgpuDtype: string;
-  wasmDtype: string;
+  device: "webgpu" | "wasm";
+  dtype: "q4f16" | "int8" | "q4";
+  runtimeNote: string;
 }
 
-export const PINNED_LOCAL_MODEL: LocalModelSpec = {
-  id: "onnx-community/Qwen2.5-0.5B-Instruct",
-  label: "Qwen2.5 0.5B Instruct (ONNX)",
-  license: "Apache-2.0",
-  approxDownloadMb: 461,
-  webgpuDtype: "q4f16",
-  wasmDtype: "q4f16",
+export const LOCAL_MODELS: Record<"webgpu" | "wasm", LocalModelSpec> = {
+  webgpu: {
+    id: "onnx-community/Qwen2.5-0.5B-Instruct",
+    label: "Qwen2.5 0.5B Instruct (ONNX q4f16)",
+    license: "Apache-2.0",
+    approxDownloadMb: 467,
+    device: "webgpu",
+    dtype: "q4f16",
+    runtimeNote: "Runs on your GPU via WebGPU in a background worker.",
+  },
+  wasm: {
+    id: "HuggingFaceTB/SmolLM2-360M-Instruct",
+    label: "SmolLM2 360M Instruct (ONNX int8)",
+    license: "Apache-2.0",
+    approxDownloadMb: 350,
+    device: "wasm",
+    dtype: "int8",
+    runtimeNote:
+      "Runs on CPU via WebAssembly in a background worker (~1–2 min per draft, ~1.5 GB RAM).",
+  },
 };
+
+export function selectLocalModelForCapability(
+  capability: BrowserInferenceCapability | null
+): LocalModelSpec | null {
+  if (!capability || capability.recommendedBackend === "none") return null;
+  return capability.recommendedBackend === "webgpu" ? LOCAL_MODELS.webgpu : LOCAL_MODELS.wasm;
+}
 
 export interface RewriteProgress {
   phase: "checking" | "downloading" | "loading" | "rewriting" | "retrying" | "verifying";
@@ -79,7 +104,18 @@ export async function detectBrowserInferenceCapabilities(): Promise<BrowserInfer
   const secureContext = typeof window !== "undefined" ? Boolean(window.isSecureContext) : false;
   const wasmAvailable = typeof WebAssembly === "object";
   const workerAvailable = typeof Worker !== "undefined";
-  const nav = typeof navigator !== "undefined" ? (navigator as Navigator & { deviceMemory?: number; gpu?: { requestAdapter: () => Promise<{ features?: Set<string>; info?: { vendor?: string; architecture?: string; description?: string } } | null> } }) : null;
+  const nav =
+    typeof navigator !== "undefined"
+      ? (navigator as Navigator & {
+          deviceMemory?: number;
+          gpu?: {
+            requestAdapter: () => Promise<{
+              features?: Set<string>;
+              info?: { vendor?: string; architecture?: string; description?: string };
+            } | null>;
+          };
+        })
+      : null;
   const deviceMemoryGb = typeof nav?.deviceMemory === "number" ? nav.deviceMemory : null;
 
   let webgpuAvailable = false;
@@ -92,7 +128,11 @@ export async function detectBrowserInferenceCapabilities(): Promise<BrowserInfer
       if (adapter) {
         webgpuAvailable = true;
         hasShaderF16 = Boolean(adapter.features?.has?.("shader-f16"));
-        const parts = [adapter.info?.vendor, adapter.info?.architecture, adapter.info?.description].filter(Boolean);
+        const parts = [
+          adapter.info?.vendor,
+          adapter.info?.architecture,
+          adapter.info?.description,
+        ].filter(Boolean);
         adapterDescription = parts.length > 0 ? parts.join(" · ") : "WebGPU adapter";
       }
     } catch {
@@ -101,15 +141,15 @@ export async function detectBrowserInferenceCapabilities(): Promise<BrowserInfer
   }
 
   let recommendedBackend: BrowserInferenceCapability["recommendedBackend"] = "none";
-  let summary = "Browser inference is unavailable in this environment.";
+  let summary = "Browser-local model inference is unavailable in this environment.";
 
   if (webgpuAvailable && workerAvailable) {
     recommendedBackend = "webgpu";
-    summary = `WebGPU detected (${adapterDescription ?? "GPU"}). Opt-in local model runs on GPU in a worker.`;
+    summary = `WebGPU detected (${adapterDescription ?? "GPU"}). Opt-in local model runs on GPU in a dedicated worker.`;
   } else if (wasmAvailable && workerAvailable) {
     recommendedBackend = "wasm";
     summary =
-      "WebGPU is not available on this device; opt-in local model can run on CPU (WebAssembly) in a worker, or you can copy the rewrite prompt.";
+      "WebGPU is not available on this device. You can run the smaller 350 MB model on CPU (slower, ~1–2 min) or use Copy & paste / an API provider.";
   }
 
   return {
@@ -123,6 +163,111 @@ export async function detectBrowserInferenceCapabilities(): Promise<BrowserInfer
     recommendedBackend,
     summary,
   };
+}
+
+/**
+ * Lazily-spawned Web Worker manager for opt-in browser-local inference.
+ * Zero worker or Transformers.js bytes load until `run()` is explicitly invoked.
+ */
+export class LocalRewriteWorkerClient {
+  private worker: Worker | null = null;
+  private nextRequestId = 1;
+  private loadedModelKey: string | null = null;
+
+  public isModelReady(spec: LocalModelSpec): boolean {
+    return this.loadedModelKey === `${spec.id}::${spec.device}::${spec.dtype}`;
+  }
+
+  public terminate(): void {
+    if (this.worker) {
+      this.worker.terminate();
+      this.worker = null;
+    }
+    this.loadedModelKey = null;
+  }
+
+  public run(params: {
+    spec: LocalModelSpec;
+    prompt: RewritePromptPackage;
+    draftWordCount: number;
+    signal: AbortSignal;
+    onProgress: (p: RewriteProgress) => void;
+  }): Promise<string> {
+    const { spec, prompt, draftWordCount, signal, onProgress } = params;
+
+    if (signal.aborted) {
+      return Promise.reject(new DOMException("Rewrite cancelled", "AbortError"));
+    }
+
+    if (!this.worker) {
+      this.worker = new Worker(
+        new URL("../workers/localRewrite.worker.ts", import.meta.url),
+        { type: "module" }
+      );
+    }
+
+    const activeWorker = this.worker;
+    const requestId = this.nextRequestId++;
+    const maxNewTokens = Math.min(480, Math.max(160, Math.round(draftWordCount * 1.85) + 40));
+
+    return new Promise<string>((resolve, reject) => {
+      const cleanup = () => {
+        activeWorker.removeEventListener("message", handleMessage);
+        activeWorker.removeEventListener("error", handleError);
+        signal.removeEventListener("abort", handleAbort);
+      };
+
+      const handleAbort = () => {
+        cleanup();
+        // Immediately terminate worker to stop CPU/GPU work and free RAM
+        this.terminate();
+        reject(new DOMException("Rewrite cancelled", "AbortError"));
+      };
+
+      const handleError = (event: ErrorEvent) => {
+        cleanup();
+        this.terminate();
+        reject(new Error(event.message || "Local rewrite worker crashed."));
+      };
+
+      const handleMessage = (event: MessageEvent<LocalWorkerOutgoing>) => {
+        const msg = event.data;
+        if (!msg || msg.requestId !== requestId) return;
+
+        if (msg.type === "progress") {
+          onProgress({
+            phase: msg.phase,
+            message: msg.message,
+            percent: msg.percent,
+          });
+        } else if (msg.type === "ready") {
+          this.loadedModelKey = msg.modelKey;
+        } else if (msg.type === "result") {
+          cleanup();
+          resolve(msg.rawText);
+        } else if (msg.type === "error") {
+          cleanup();
+          reject(new Error(msg.message));
+        }
+      };
+
+      activeWorker.addEventListener("message", handleMessage);
+      activeWorker.addEventListener("error", handleError);
+      signal.addEventListener("abort", handleAbort, { once: true });
+
+      const payload: LocalWorkerRunRequest = {
+        type: "run",
+        requestId,
+        modelId: spec.id,
+        device: spec.device,
+        dtype: spec.dtype,
+        systemMessage: prompt.systemMessage,
+        userMessage: prompt.userMessage,
+        maxNewTokens,
+      };
+      activeWorker.postMessage(payload);
+    });
+  }
 }
 
 /**
@@ -140,7 +285,8 @@ export async function runBoundedRewrite(params: {
   generate: RewriteGeneratorFn;
   maxAttempts?: number;
 }): Promise<RewriteRunResult> {
-  const { draftText, profile, brief, compactPrompt, engineLabel, signal, onProgress, generate } = params;
+  const { draftText, profile, brief, compactPrompt, engineLabel, signal, onProgress, generate } =
+    params;
   const maxAttempts = Math.min(2, Math.max(1, params.maxAttempts ?? 2));
   const t0 = performance.now();
 
@@ -217,8 +363,14 @@ export async function callOpenAiCompatibleProvider(
   signal: AbortSignal
 ): Promise<string> {
   const endpoint = config.endpointUrl.trim();
-  if (!endpoint.startsWith("https://") && !endpoint.startsWith("http://127.0.0.1") && !endpoint.startsWith("http://localhost")) {
-    throw new Error("Provider endpoint must use https:// (or local http://localhost / 127.0.0.1).");
+  if (
+    !endpoint.startsWith("https://") &&
+    !endpoint.startsWith("http://127.0.0.1") &&
+    !endpoint.startsWith("http://localhost")
+  ) {
+    throw new Error(
+      "Provider endpoint must use https:// (or local http://localhost / 127.0.0.1)."
+    );
   }
   if (!config.model.trim()) {
     throw new Error("Enter a model name for your provider.");
@@ -247,7 +399,9 @@ export async function callOpenAiCompatibleProvider(
 
   if (!response.ok) {
     const errText = await response.text().catch(() => "");
-    throw new Error(`Provider returned HTTP ${response.status}${errText ? `: ${errText.slice(0, 140)}` : ""}`);
+    throw new Error(
+      `Provider returned HTTP ${response.status}${errText ? `: ${errText.slice(0, 140)}` : ""}`
+    );
   }
 
   const json = (await response.json()) as {

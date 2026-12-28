@@ -171,9 +171,46 @@ function buildMinimalPdfBytes(lines) {
 }
 
 function startStaticServer() {
+  const providerCalls = [];
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => {
       const reqUrl = (req.url || "/").split("?")[0];
+
+      // Local mock OpenAI-compatible provider endpoint (strictly for E2E provider test on 127.0.0.1)
+      if (reqUrl === "/mock-provider/v1/chat/completions") {
+        if (req.method === "OPTIONS") {
+          res.writeHead(204, {
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Headers": "Content-Type, Authorization",
+            "Access-Control-Allow-Methods": "POST, OPTIONS",
+          });
+          res.end();
+          return;
+        }
+        if (req.method === "POST") {
+          let body = "";
+          req.on("data", (chunk) => {
+            body += chunk;
+          });
+          req.on("end", () => {
+            providerCalls.push({
+              auth: req.headers.authorization || "",
+              body: JSON.parse(body || "{}"),
+            });
+            res.writeHead(200, {
+              "Content-Type": "application/json",
+              "Access-Control-Allow-Origin": "*",
+            });
+            res.end(
+              JSON.stringify({
+                choices: [{ message: { content: SYNTHETIC_TWO_DOC_DEMO.faithfulDraft } }],
+              })
+            );
+          });
+          return;
+        }
+      }
+
       if (!reqUrl.startsWith(BASE_PATH)) {
         res.writeHead(404);
         res.end("Not found outside base path");
@@ -193,7 +230,7 @@ function startStaticServer() {
     });
     server.listen(0, "127.0.0.1", () => {
       const addr = server.address();
-      resolve({ server, port: addr.port });
+      resolve({ server, port: addr.port, providerCalls });
     });
   });
 }
@@ -259,7 +296,7 @@ async function generateSocialPreview(browser, benchResults) {
 async function main() {
   fs.mkdirSync(ASSETS_DIR, { recursive: true });
   const chromiumPath = findChromium();
-  const { server, port } = await startStaticServer();
+  const { server, port, providerCalls } = await startStaticServer();
   const baseUrl = `http://127.0.0.1:${port}${BASE_PATH}/`;
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "prosegrain-pw-"));
 
@@ -282,30 +319,41 @@ async function main() {
     const externalRequests = [];
     let postLoadNetworkGuard = false;
     let allowLazyAssetChunks = false;
+    let allowMockProvider = false;
+    let allowLocalWorkerProbe = false;
     const postLoadRequests = [];
 
     page.on("console", (msg) => {
-      if (msg.type() === "error") errors.push(`console.error: ${msg.text()}`);
+      if (msg.type() === "error" && !allowLocalWorkerProbe) errors.push(`console.error: ${msg.text()}`);
     });
     page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
     page.on("request", (req) => {
       const url = req.url();
-      if (!url.startsWith(`http://127.0.0.1:${port}`) && !url.startsWith("blob:") && !url.startsWith("data:")) {
+      const isExpectedHfProbe = allowLocalWorkerProbe && url.startsWith("https://huggingface.co/");
+      if (
+        !url.startsWith(`http://127.0.0.1:${port}`) &&
+        !url.startsWith("blob:") &&
+        !url.startsWith("data:") &&
+        !isExpectedHfProbe
+      ) {
         externalRequests.push(url);
       }
       if (postLoadNetworkGuard && !url.startsWith("blob:") && !url.startsWith("data:")) {
         const isLocalLazyAsset =
-          allowLazyAssetChunks &&
+          (allowLazyAssetChunks || allowLocalWorkerProbe) &&
           req.method() === "GET" &&
           url.startsWith(`http://127.0.0.1:${port}${BASE_PATH}/assets/`) &&
-          (url.endsWith(".js") || url.endsWith(".mjs"));
-        if (!isLocalLazyAsset) {
+          (url.endsWith(".js") || url.endsWith(".mjs") || url.endsWith(".wasm"));
+        const isMockProviderReq =
+          allowMockProvider &&
+          url === `http://127.0.0.1:${port}/mock-provider/v1/chat/completions`;
+        if (!isLocalLazyAsset && !isMockProviderReq && !isExpectedHfProbe) {
           postLoadRequests.push(`${req.method()} ${url}`);
         }
       }
     });
     page.on("response", (res) => {
-      if (res.status() >= 400) {
+      if (res.status() >= 400 && !(allowLocalWorkerProbe && res.url().startsWith("https://huggingface.co/"))) {
         failedResponses.push(`${res.status()} ${res.url()}`);
       }
     });
@@ -430,6 +478,82 @@ async function main() {
     await page.click("button:has-text('Edit inputs')");
     await page.waitForSelector("#draft-editor");
     console.log("  [OK] View original comparison and Edit inputs transitions verified");
+
+    // 4b. Verify opt-in local model disclosure (zero fetches before opt-in) + worker asset isolation & error fallback
+    await page.click("button:has-text('Rewrite in my voice')");
+    await page.click("button:has-text('Run in browser (opt-in)')");
+    await page.waitForSelector("[data-testid='local-model-panel']");
+    await page.waitForSelector("text=Apache-2.0");
+    if (externalRequests.length > 0 || postLoadRequests.length > 0) {
+      throw new Error("Viewing opt-in local model panel must NOT fetch any weights before user opt-in!");
+    }
+
+    // Intercept Hugging Face model fetch inside the real Web Worker to confirm:
+    // (a) worker boots under /prosegrain/assets/, (b) ZERO user draft/sample text appears in asset requests,
+    // (c) download failure recovers cleanly with Copy & paste fallback while keeping draft intact.
+    const hfRequests = [];
+    await context.route("https://huggingface.co/**", async (route) => {
+      const req = route.request();
+      hfRequests.push({
+        url: req.url(),
+        headers: JSON.stringify(req.headers()),
+        body: req.postData() || "",
+      });
+      await route.abort("failed");
+    });
+    allowLocalWorkerProbe = true;
+    await page.click("button:has-text('rewrite locally')");
+    await page.waitForSelector("text=Could not complete rewrite:", { timeout: 20000 });
+    allowLocalWorkerProbe = false;
+    await context.unroute("https://huggingface.co/**");
+
+    for (const r of hfRequests) {
+      const blob = `${r.url} ${r.headers} ${r.body}`;
+      if (blob.includes("64 megabyte") || blob.includes("Fellowship") || blob.includes("Most storage bugs")) {
+        throw new Error(`User writing leaked into model asset request: ${r.url}`);
+      }
+    }
+    await page.click("button:has-text('Use copy & paste instead')");
+    await page.waitForSelector("text=Copy rewrite prompt");
+    console.log(
+      `  [OK] Opt-in local worker booted cleanly (${hfRequests.length} HF asset probe(s), 0 user-text leaks, clean fallback)`
+    );
+
+    // 4c. Verify optional BYOK OpenAI-compatible provider (explicit consent, payload preview, memory-only key)
+    await page.click("button:has-text('Connect API provider')");
+    await page.fill("#provider-endpoint", `http://127.0.0.1:${port}/mock-provider/v1/chat/completions`);
+    await page.fill("#provider-model", "test-voice-model");
+    await page.fill("#provider-key", "sk-memory-only-test-key");
+    const rewriteProviderBtn = page.locator("button:has-text('Rewrite with provider')");
+    if (!(await rewriteProviderBtn.isDisabled())) {
+      throw new Error("Provider rewrite button must remain disabled until explicit consent checkbox is checked!");
+    }
+    await page.click("button:has-text('Preview exact text leaving your device')");
+    await page.waitForSelector("textarea[aria-label='Exact payload sent to provider']");
+    await page.check("label:has-text('I understand this sends my draft') input[type='checkbox']");
+    allowMockProvider = true;
+    await rewriteProviderBtn.click();
+    await page.waitForSelector("h2.result-title:has-text('Your rewrite')", { timeout: 10000 });
+    allowMockProvider = false;
+
+    const leakedKey = await page.evaluate(() => {
+      const ls = JSON.stringify(localStorage);
+      const ss = JSON.stringify(sessionStorage);
+      return (
+        ls.includes("sk-memory-only-test-key") ||
+        ss.includes("sk-memory-only-test-key") ||
+        document.cookie.includes("sk-memory-only-test-key") ||
+        window.location.href.includes("sk-memory-only-test-key")
+      );
+    });
+    if (leakedKey) {
+      throw new Error("BYOK API key was persisted outside React memory!");
+    }
+    if (providerCalls.length !== 1 || providerCalls[0].auth !== "Bearer sk-memory-only-test-key") {
+      throw new Error(`Expected 1 verified BYOK provider call, got ${providerCalls.length}`);
+    }
+    await page.click("button:has-text('Edit inputs')");
+    console.log("  [OK] Optional BYOK OpenAI-compatible provider verified (consent gate, payload preview, memory-only key)");
 
     // 5. Verify Cancellation, Substance-Drop Rejection, and Contrasting Voices via deterministic test adapter
     // 5a. Cancellation
